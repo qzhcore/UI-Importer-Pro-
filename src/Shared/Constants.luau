@@ -1,5 +1,5 @@
 local Constants = {
-	VERSION = "1.0.0",
+	VERSION = "0.4.0-beta.2",
 
 	CANVAS_SIZE = Vector2.new(1920, 1080),
 

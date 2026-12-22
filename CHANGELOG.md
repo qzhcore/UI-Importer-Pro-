@@ -1,8 +1,30 @@
 # Changelog
 
-All notable changes to UI Importer Pro are documented here.
+## 0.4.0-beta.2 - 2026-12-21
 
-## [Unreleased]
+- Add a review screen with the generated UI at design, phone, and desktop resolutions, paginated warnings, destination place, and image upload details.
+- Require approval in the plugin before attaching UI or starting persistent image uploads; cancel or closing the widget discards staging.
+- Parse once and preserve source pixels for the post-review upload build.
+- Reject stale re-import plans when tracked instances, IDs, parents, or document identity change during review or upload. Untracked developer content remains preserved.
+- Abort on a changed place or conflicting reviewed destination name.
+- Add 14 review/transaction regression cases (89 total); include them in CI and release checks.
+- The new widget interaction check remains pending because Studio plugin-authoring permission cannot be granted to this unpublished test place. Complex source fidelity and real upload acceptance remain unfinished.
+
+
+## 0.4.0-beta.1 - 2026-11-04
+
+- Add schema-v1 JSON/API ingestion, strict ID validation, and actionable failures.
+- Use Scale-only parent-relative geometry, alignment anchors, aspect safeguards, and bounded responsive text.
+- Map native list/grid/flex layouts, correcting child and gap sizing for padded content bounds.
+- Add supported font families, escaped RichText, explicit transparent image fallbacks, and Sibling layer ordering.
+- Add non-destructive ID-based updates with a visual allowlist, preflight conflicts, cancellation rollback, and Studio undo ownership.
+- Preserve scripts, attributes, sounds, names, connections, and existing instance identities during updates.
+- Separate editable controls from static references, exclude document backdrops by default, and parse basic PSD masks/color overlays/text strokes.
+- Separate temporary artwork from explicit Roblox uploads; retain receipts for partial uploads.
+- Bound decoder memory/layer counts, compile the packaged build, add regression suites and a public JSON example.
+- Exact complex PSD/FIG visual fidelity, persistent-upload acceptance, and Creator Store distribution remain incomplete.
+
+## Earlier development changes (superseded where noted above)
 
 ### Added
 
