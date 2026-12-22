@@ -26,6 +26,7 @@ lune run tests/import_pipeline.luau
 lune run tests/assets.luau
 lune run tests/appearance.luau
 lune run tests/architecture.luau
+lune run tests/review.luau
 stylua --check src tests
 selene src
 selene --config tests/selene.toml tests
@@ -33,7 +34,7 @@ rojo build default.project.json --output UIImporterPro-refactor.rbxm
 ```
 
 The suites cover 26 existing decoder/layout cases, 23 parser/pipeline cases, and 7
-artwork lifecycle cases, plus 7 appearance and 12 architecture cases (75 total). Full synthetic FIG and PSD documents pass
+artwork lifecycle cases, plus 7 appearance, 12 architecture and 14 review workflow cases (89 total). Full synthetic FIG and PSD documents pass
 through production parsers and detached instance generation. Upload tests use a
 mock AssetService and do not create remote assets.
 
@@ -48,7 +49,7 @@ ScreenGui, SurfaceGui, BillboardGui, wrapping auto-layout with absolute children
 and real temporary image creation/readback. The check uses detached objects,
 destroys them afterward, and never uploads assets or changes place content.
 
-These five native cases passed again on 2026-11-04 in the separate UIImporter-Test.rbxl session.
+These five native cases passed again on 2026-12-21 in the separate UIImporter-Test.rbxl session.
 The architecture runtime check also preserved a script, attribute, instance identity,
 and a live Text property signal connection. Padded layout measurements at widths
 400/800 produced child widths 100/200, gaps 20/40, left insets 40/80, and badge
@@ -64,7 +65,11 @@ They do not exercise the file-picker UI, persistent uploads, or screenshot fidel
   save/reopen and published-client persistence.
 - Supported image-upload workflow for Creator Store distribution. Roblox's current
   direct upload API is limited to locally loaded plugins.
-- Frame/page selection and preview before import remain future work.
+- Frame/page selection remains future work. Preview/review is implemented with 14
+  regression cases covering cancellation, delayed uploads, rollback, and stale targets.
+  The new widget interaction/capture check remains pending: Studio rejected the
+  plugin-authoring API permission in the unpublished test place (PLACE_NOT_PUBLISHED).
+  Native conversion/layout checks passed independently; they do not validate the new screen.
 - Re-import is implemented and regression-tested, including native instance/connection
   preservation. Complete the interactive picker and Undo/Redo acceptance checklist.
 - Exact rendering for unsupported PSD effects/blends and complex Figma artwork,

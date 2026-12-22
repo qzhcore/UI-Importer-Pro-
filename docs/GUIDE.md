@@ -79,9 +79,14 @@ A wide desktop PSD may still need a redesigned portrait layout.
 Choose **Editable layers** for working UI or **Reference image** for a static image without controls.
 
 1. Click **Import Design File…**.
-2. Choose a supported `.psd` or native `.fig`.
-3. Watch progress or click **Cancel import**. Review any warnings in Output.
-4. Roblox Studio selects the newly generated root in `StarterGui`.
+2. Choose a supported `.psd`, native `.fig`, or schema-v1 `.json`.
+3. Watch progress or click **Cancel import**.
+4. Review the generated UI at **Design size**, **Phone**, and **Desktop** sizes.
+   Check the destination place, background setting, and warning pages. The preview
+   shows generated output, not the original artwork; compare it with your design.
+5. Click **Import into this place**, or **Cancel** to discard it. Persistent uploads
+   begin only after approval. Closing the widget also cancels a pending review.
+6. Roblox Studio selects the newly generated root in `StarterGui`.
 
 Create new is the default. To preserve scripted UI while applying source changes,
 select an imported root or its child and choose **Update selected import**.

@@ -21,7 +21,7 @@ function ImportPipeline.fromApi(url, documentName, targetParent, options, job)
 end
 
 -- File acquisition and Studio transaction ownership stay outside the converter.
-function ImportPipeline.convert(data, sourceType, documentName, targetParent, options, job)
+function ImportPipeline.parse(data, sourceType, options, job)
 	if type(data) ~= "string" or #data > job.limits.fileBytes then
 		error("Choose a design file smaller than 100 MB.", 0)
 	end
@@ -32,7 +32,17 @@ function ImportPipeline.convert(data, sourceType, documentName, targetParent, op
 	local parser = if sourceType == "FIG" then FigParser else PsdParser
 	local document = if sourceType == "JSON" then DesignSource.decode(data, job) else parser.parse(data, job, options)
 	document.sourceType = sourceType
-	return ImportPipeline.fromDocument(document, documentName, targetParent, options, job)
+	return document
+end
+
+function ImportPipeline.convert(data, sourceType, documentName, targetParent, options, job)
+	return ImportPipeline.fromDocument(
+		ImportPipeline.parse(data, sourceType, options, job),
+		documentName,
+		targetParent,
+		options,
+		job
+	)
 end
 
 return ImportPipeline

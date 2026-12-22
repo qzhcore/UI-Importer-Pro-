@@ -5,6 +5,7 @@ local path = process.args[1] or "dist/UIImporterPro.rbxm"
 local roots = roblox.deserializeModel(fs.readFile(path))
 assert(#roots == 1, "Expected one plugin entry point")
 local root = roots[1]
+assert(root.Components:FindFirstChild("ImportReview"), "Missing import review screen")
 assert(root.ClassName == "Script" and root.RunContext == roblox.Enum.RunContext.Plugin, "Invalid plugin RunContext")
 for _, name in ipairs({
 	"DesignSource",

@@ -11,7 +11,7 @@ local Diagnostics = require(script.Parent.ImportDiagnostics)
 local DesignImporter = {}
 
 function DesignImporter.promptAndImport(progressCallback, options)
-	options = options or {}
+	options = table.clone(options or {})
 	local job = options.job
 		or ImportJob.new({
 			progressCallback = progressCallback,
@@ -25,6 +25,8 @@ function DesignImporter.promptAndImport(progressCallback, options)
 	local stagedRoot
 	local transaction
 	local target
+	local originalPlaceId = game.PlaceId
+	local originalPlaceName = game.Name
 	local ok, message = pcall(function()
 		if options.reimportSelected then
 			local selected = Selection:Get()
@@ -59,10 +61,88 @@ function DesignImporter.promptAndImport(progressCallback, options)
 		file:Destroy()
 		file = nil
 		local name = string.gsub(fileName, "%.[^%.]+$", "")
-		result = ImportPipeline.convert(data, string.upper(extension), name, StarterGui, options, job)
+		local document = ImportPipeline.parse(data, string.upper(extension), options, job)
+		data = nil
+		local buildOptions = options
+		if options.reviewCallback then
+			buildOptions = table.clone(options)
+			buildOptions.imageStorage = "Session"
+		end
+		result = ImportPipeline.fromDocument(document, name, StarterGui, buildOptions, job)
 		stagedRoot = result.root
+		local reviewedName = stagedRoot.Name
+		local function validateNewDestination()
+			if not target then
+				assert(
+					not StarterGui:FindFirstChild(reviewedName),
+					"Another UI now uses the reviewed destination name. Choose the file again to review a new destination."
+				)
+			end
+		end
 		local plan = if target then ReimportEngine.plan(target, stagedRoot, job) else nil
+		if options.reviewCallback then
+			local warnings = table.clone(result.warnings)
+			local matched, added = 0, 0
+			if plan then
+				for _, entry in ipairs(plan.entries) do
+					if entry.target then
+						matched += 1
+					else
+						added += 1
+					end
+				end
+				for _, warning in ipairs(plan.warnings) do
+					table.insert(warnings, warning)
+				end
+			end
+			job:progress({ stage = "Review", message = "Review the preview and destination before importing." })
+			local approved = options.reviewCallback(result, {
+				placeName = originalPlaceName,
+				placeId = originalPlaceId,
+				destination = if target then target:GetFullName() else "StarterGui." .. stagedRoot.Name,
+				reimport = target ~= nil,
+				matched = matched,
+				added = added,
+				warnings = warnings,
+				imageStorage = options.imageStorage or "Session",
+				assetOwner = options.assetOwner,
+				includeBackground = options.includeBackground == true,
+			}, job)
+			if approved ~= true then
+				job:cancel()
+			end
+			job:checkpoint(true)
+			assert(
+				game.PlaceId == originalPlaceId and game.Name == originalPlaceName,
+				"The open place changed during review. Choose the file again in the intended place."
+			)
+			if plan then
+				ReimportEngine.validate(plan)
+			end
+			validateNewDestination()
+			if options.imageStorage == "RobloxAsset" and result.imageCount > 0 then
+				-- Normalization copies the parser's tree; the session build cannot consume its pixels.
+				-- No upload or place mutation is performed until the review returns true.
+				stagedRoot:Destroy()
+				stagedRoot = nil
+				result = ImportPipeline.fromDocument(document, name, StarterGui, options, job)
+				stagedRoot = result.root
+				stagedRoot.Name = reviewedName
+				if plan then
+					ReimportEngine.validate(plan)
+					plan = ReimportEngine.plan(target, stagedRoot, job)
+				end
+			end
+		end
 		job:checkpoint(true)
+		assert(
+			game.PlaceId == originalPlaceId and game.Name == originalPlaceName,
+			"The open place changed. Choose the file again in the intended place."
+		)
+		if plan then
+			ReimportEngine.validate(plan)
+		end
+		validateNewDestination()
 		recording = ChangeHistoryService:TryBeginRecording("UIImporterProImport", "Import Design UI")
 		if not recording then
 			error("Studio could not start an undo recording. Stop Play mode and try again.", 0)

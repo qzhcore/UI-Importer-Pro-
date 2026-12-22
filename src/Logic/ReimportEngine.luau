@@ -39,7 +39,21 @@ function ReimportEngine.plan(existing, staged, job)
 	)
 	local old = indexTree(existing)
 	indexTree(staged)
-	local plan = { entries = {}, warnings = {}, existing = existing, staged = staged }
+	local parents = {}
+	for _, instance in pairs(old) do
+		parents[instance] = instance.Parent
+	end
+	local plan = {
+		entries = {},
+		warnings = {},
+		existing = existing,
+		staged = staged,
+		existingIndex = old,
+		existingParents = parents,
+		documentId = existing:GetAttribute("UIImporterDocumentId"),
+		visualMode = existing:GetAttribute("UIImporterVisualMode"),
+		stableIds = existing:GetAttribute("UIImporterStableIds"),
+	}
 	local incoming = {}
 	local function visit(source, parentEntry)
 		if job then
@@ -91,8 +105,25 @@ function ReimportEngine.plan(existing, staged, job)
 	return plan
 end
 
+-- A review dialog or yielding upload can outlive edits to the selected import.
+-- Developer-owned children and visual edits are allowed; tracked identity/paths must stay intact.
+function ReimportEngine.validate(plan)
+	local message = "The selected import changed during review. Choose the file again to review the current hierarchy."
+	assert(plan.existing:GetAttribute("UIImporterDocumentId") == plan.documentId, message)
+	assert(plan.existing:GetAttribute("UIImporterVisualMode") == plan.visualMode, message)
+	assert(plan.existing:GetAttribute("UIImporterStableIds") == plan.stableIds, message)
+	local current = indexTree(plan.existing)
+	for id, instance in pairs(plan.existingIndex) do
+		assert(current[id] == instance and instance.Parent == plan.existingParents[instance], message)
+	end
+	for id, instance in pairs(current) do
+		assert(plan.existingIndex[id] == instance, message)
+	end
+end
+
 -- The journal also handles failure in the caller's Studio undo commit.
 function ReimportEngine.apply(plan, job)
+	ReimportEngine.validate(plan)
 	local journal, created = {}, {}
 	local transaction = { root = plan.existing, warnings = plan.warnings, updated = 0, added = 0 }
 	function transaction.rollback()

@@ -368,7 +368,11 @@ local function importerHarness(behavior)
 	function file:Destroy()
 		state.fileDestroyed = true
 	end
-	local target = {}
+	local target = {
+		FindFirstChild = function()
+			return nil
+		end,
+	}
 	local services = {
 		StarterGui = target,
 		StudioService = {
@@ -399,7 +403,10 @@ local function importerHarness(behavior)
 	}
 	local imported = loader(globals, {
 		ImportPipeline = {
-			convert = function(_, _, _, _, _, job)
+			parse = function()
+				return {}
+			end,
+			fromDocument = function(_, _, _, _, job)
 				if behavior == "convertFailure" then
 					error("conversion failed")
 				end

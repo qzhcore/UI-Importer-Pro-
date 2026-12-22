@@ -1,6 +1,6 @@
 # Beta Launch Checklist
 
-Use this list for public releases. Version 0.4.0-beta.1 is currently a branch test build;
+Use this list for public releases. Version 0.4.0-beta.2 is a GitHub prerelease;
 see [current testing steps](TEST_BUILD.md). Historical checkmarks are not a new visual sign-off.
 
 ## Product

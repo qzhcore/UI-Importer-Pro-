@@ -1,6 +1,6 @@
 # UI Importer Pro
 
-[![Version](https://img.shields.io/badge/version-0.4.0--beta.1-1687ff)](wally.toml)
+[![Version](https://img.shields.io/badge/version-0.4.0--beta.2-1687ff)](wally.toml)
 [![CI](https://github.com/qzhcore/UI-Importer-Pro-/actions/workflows/ci.yml/badge.svg)](https://github.com/qzhcore/UI-Importer-Pro-/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f1c40f)](LICENSE)
 
@@ -12,14 +12,14 @@ UI before shipping it in a live experience.
 
 ## Download and install
 
-**Current development build: 0.4.0-beta.1.** Download the committed
-[plugin build](dist/UIImporterPro.rbxm) and follow the [test instructions](docs/TEST_BUILD.md).
-The older GitHub Latest release is separate from this branch.
+**Current development build: 0.4.0-beta.2.** Download the plugin from the
+[beta release](https://github.com/qzhcore/UI-Importer-Pro-/releases/tag/v0.4.0-beta.2)
+and follow the [test instructions](docs/TEST_BUILD.md).
 
 
 
 1. Download `UIImporterPro.rbxm` from the
-   [latest GitHub release](https://github.com/qzhcore/UI-Importer-Pro-/releases/latest).
+   [beta GitHub release](https://github.com/qzhcore/UI-Importer-Pro-/releases/tag/v0.4.0-beta.2).
 2. In Roblox Studio, open **Plugins → Plugins Folder**.
 3. Move `UIImporterPro.rbxm` into the folder that opens.
 4. Restart Studio.
@@ -42,8 +42,11 @@ If the toolbar button is missing, see
 5. Choose **Session preview** for temporary images, or **Upload to Roblox** and an
    asset owner for persistent images. Uploading requires the locally installed plugin.
 6. Click **Import Design File** and select a compatible PSD, FIG, or schema-v1 JSON.
-7. Inspect the selected generated root under `StarterGui`.
-8. Test the result with Studio's Device Emulator before scripting or shipping.
+7. Review the generated preview at Design size, Phone, and Desktop sizes. Check the
+   destination place and warnings, then click **Import into this place** (or cancel).
+   Uploads begin only after approval. This previews generated UI, not the original design.
+8. Inspect the selected generated root under `StarterGui`.
+9. Test the result with Studio's Device Emulator before scripting or shipping.
 
 The complete walkthrough is in the [User Guide](docs/GUIDE.md).
 
@@ -196,6 +199,7 @@ lune run tests/import_pipeline.luau
 lune run tests/assets.luau
 lune run tests/appearance.luau
 lune run tests/architecture.luau
+lune run tests/review.luau
 stylua --check src tests
 selene src
 selene --config tests/selene.toml tests

@@ -1,6 +1,6 @@
 # Import architecture and integration
 
-Version 0.4.0-beta.1 is a local Studio plugin test build. Native geometry and
+Version 0.4.0-beta.2 is a local Studio plugin test build. Native geometry and
 supported styling are editable. Exact reproduction of every PSD/FIG is not
 possible with native Roblox primitives: unsupported artwork requires exported
 transparent images. No automatic Photoshop/Figma rendering service is included.
@@ -9,7 +9,8 @@ transparent images. No automatic Photoshop/Figma rendering service is included.
 
 | Module | Responsibility |
 | --- | --- |
-| DesignImporter | File picker, selected import, undo recording, commit/rollback, Output diagnostics |
+| DesignImporter | File picker, staged review, selected import, delayed uploads, undo/rollback and diagnostics |
+| ImportReview | Disposable widget preview, virtual design/phone/desktop sizes, destination and warnings |
 | DesignSource | Protected JSON decoding and HTTPS API response adapter |
 | PsdParser / FigParser | Bounded native file decoding |
 | DesignDocument | Common tree, finite geometry, durable IDs, limits and validation |
@@ -28,12 +29,33 @@ flowchart LR
   Source[PSD / FIG / JSON / API] --> Validate[Normalize and validate]
   Validate --> Filter[Filter document backdrop]
   Filter --> Build[Build detached UI]
-  Build --> New[Create new import]
-  Build --> Plan[Match DesignUID and preflight]
+  Build --> Review[Preview and review destination]
+  Review --> Cancel[Discard on cancel]
+  Review --> Upload[Optional persistent upload after approval]
+  Upload --> New[Create new import]
+  Upload --> Plan[Match DesignUID and preflight]
   Plan --> Update[Apply visual property allowlist]
   Update --> Commit[Commit Studio undo recording]
   Update --> Rollback[Rollback on failure or cancellation]
 ~~~
+
+## Review workflow
+
+The plugin always provides DesignImporter with a reviewCallback. The first build
+uses session artwork and remains detached. The widget renders an untagged copy of
+Canvas; cancelling, closing the widget, or unloading cancels the job. No Studio undo
+recording or persistent upload starts before approval. Source pixels survive the
+preview build so upload mode can rebuild from the same parsed document afterward.
+
+The preview renders a virtual viewport at the selected resolution, then scales it
+to fit the dock. It is generated output, not a source screenshot. Screen safe-area
+insets, 3D SurfaceGui/BillboardGui placement, and real device testing remain separate.
+
+ImportPipeline.parse returns the parsed document without building UI. fromDocument
+normalizes into a separate tree, so repeated builds cannot consume source pixels.
+Programmatic convert/fromDocument callers remain detached and do not open a widget;
+callers own review, upload consent, and commit. DesignImporter without reviewCallback
+retains its direct-import behavior for existing integrations.
 
 ## Schema v1
 
@@ -147,6 +169,10 @@ intentionally replaced by the source design.
 Changes are journaled. A cancellation, property failure, or failed Studio commit
 restores prior properties and removes only newly created objects. Studio Undo
 also covers a successful import/update. Uploaded image assets cannot be undone.
+A pending plan snapshots tracked identities and parents. It rejects removed, added,
+replaced, or moved tracked objects before mutation and after yielding uploads.
+Untracked developer children and custom attributes can still be added during review.
+A changed place or a conflicting new destination name aborts the import.
 Do not edit the same UI concurrently while an update runs.
 
 PSD uses its lyid layer IDs; FIG uses node GUIDs. Sources with missing or duplicate

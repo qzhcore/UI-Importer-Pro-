@@ -2,11 +2,14 @@ local MainWidget = {}
 
 local MainButton = require(script.Parent.MainButton)
 local ImportJob = require(script.Parent.Parent.Logic.ImportJob)
+local ImportReview = require(script.Parent.ImportReview)
 
 function MainWidget.new(plugin, onAction)
 	local info = DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Right, false, false, 400, 690, 340, 500)
 
 	local widget = plugin:CreateDockWidgetPluginGuiAsync("UIImporterProWidget", info)
+	widget.Name = "UIImporterProWidget"
+	widget.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	widget.Title = "UI Importer Pro"
 
 	local container = Instance.new("ScrollingFrame")
@@ -105,8 +108,15 @@ function MainWidget.new(plugin, onAction)
 	local targetButtons = {}
 	local busy = false
 	local activeJob
+	local unloading = false
 	plugin.Unloading:Connect(function()
+		unloading = true
 		if activeJob then
+			activeJob:cancel()
+		end
+	end)
+	widget:GetPropertyChangedSignal("Enabled"):Connect(function()
+		if not widget.Enabled and activeJob then
 			activeJob:cancel()
 		end
 	end)
@@ -311,7 +321,7 @@ function MainWidget.new(plugin, onAction)
 	status.Size = UDim2.new(1, 0, 0, 58)
 	status.BackgroundTransparency = 1
 	status.Font = Enum.Font.Gotham
-	status.Text = "Ready. Imports are built under StarterGui."
+	status.Text = "Choose a file, review its preview and destination, then import."
 	status.TextColor3 = Color3.fromRGB(170, 170, 175)
 	status.TextSize = 12
 	status.TextWrapped = true
@@ -342,6 +352,9 @@ function MainWidget.new(plugin, onAction)
 		status.TextColor3 = Color3.fromRGB(145, 205, 255)
 
 		local function onProgress(update)
+			if unloading then
+				return
+			end
 			if update.message then
 				status.Text = update.message
 			elseif update.stage == "Embedding" then
@@ -363,10 +376,25 @@ function MainWidget.new(plugin, onAction)
 			includeBackground = includeBackground,
 			reimportSelected = reimportSelected,
 			job = activeJob,
+			reviewCallback = function(result, context, job)
+				container.Visible = false
+				local reviewed, approved = pcall(ImportReview.show, widget, result, context, job)
+				if not unloading then
+					container.Visible = true
+				end
+				if not reviewed then
+					error(approved, 0)
+				end
+				return approved
+			end,
 		})
 
 		busy = false
 		activeJob = nil
+		if unloading then
+			return
+		end
+		container.Visible = true
 		cancelButton.Visible = false
 		importButton.Text = "Import Design File…"
 		importButton.AutoButtonColor = true
@@ -380,6 +408,7 @@ function MainWidget.new(plugin, onAction)
 		status.Text = tostring(message)
 		status.TextColor3 = if succeeded then Color3.fromRGB(110, 220, 145) else Color3.fromRGB(255, 190, 95)
 	end)
+	importButton.Name = "ChooseDesignFile"
 	importButton.LayoutOrder = 16
 
 	return widget

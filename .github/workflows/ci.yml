@@ -27,6 +27,7 @@ jobs:
           lune run tests/assets.luau
           lune run tests/appearance.luau
           lune run tests/architecture.luau
+          lune run tests/review.luau
 
       - name: Lint
         run: |
