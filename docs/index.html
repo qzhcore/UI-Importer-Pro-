@@ -829,7 +829,7 @@
 		<div class="wrap">
 			<section class="hero">
 				<div>
-					<p class="eyebrow"><span class="status-dot"></span> Public beta 0.3.0</p>
+					<p class="eyebrow"><span class="status-dot"></span> Public beta 0.5.0</p>
 					<h1>Design files in. <span class="gradient-text">Roblox UI out.</span></h1>
 					<p class="lede">Convert layered Photoshop PSD and native Figma <code>.fig</code> files into organized, responsive, script-ready Roblox interfaces—directly in Studio.</p>
 					<div class="actions">
@@ -856,11 +856,11 @@
 							</div>
 							<div class="field-label">Screen sizing</div>
 							<div class="segmented two">
-								<span class="segment">Adaptive</span>
-								<span class="segment selected">Preserve aspect</span>
+								<span class="segment selected">Keep proportions</span>
+								<span class="segment">Stretch to fill</span>
 							</div>
 							<div class="import-cta">Import Design File…</div>
-							<p class="success">Imported 70 layers into StarterGui and embedded image content. Photoshop effects preserved.</p>
+							<p class="success">Imported 1 screen, 70 layers into StarterGui.</p>
 						</div>
 					</div>
 				</div>
@@ -868,7 +868,7 @@
 		</div>
 
 		<section class="metrics" aria-label="Beta capabilities">
-			<div class="metric"><strong>PSD</strong><span>RGB · 8-bit · Raw/RLE</span></div>
+			<div class="metric"><strong>PSD</strong><span>RGB · 8/16-bit · Effects</span></div>
 			<div class="metric"><strong>.fig</strong><span>Native Kiwi scene graph</span></div>
 			<div class="metric"><strong>3</strong><span>LayerCollector root types</span></div>
 			<div class="metric"><strong>1 undo</strong><span>Removes the complete import</span></div>
@@ -903,7 +903,7 @@
 					<article class="card">
 						<span class="card-number">04</span>
 						<h3>Choose sizing</h3>
-						<p>Fill the safe screen with Adaptive or protect artwork proportions with Preserve aspect.</p>
+						<p>Protect artwork with Keep proportions or fill the safe screen with Stretch to fill.</p>
 					</article>
 					<article class="card">
 						<span class="card-number">05</span>
@@ -972,7 +972,7 @@
 				<div class="split">
 					<article class="mode">
 						<span class="mode-badge">Flexible layouts</span>
-						<h3>Adaptive</h3>
+						<h3>Stretch to fill</h3>
 						<p>Fills the device-safe display using scale-based geometry.</p>
 						<ul>
 							<li>Best for full-screen menus and HUDs</li>
@@ -982,7 +982,7 @@
 					</article>
 					<article class="mode recommended">
 						<span class="mode-badge">Artwork-heavy UI</span>
-						<h3>Preserve aspect</h3>
+						<h3>Keep proportions</h3>
 						<p>Locks the canvas to the source document's aspect ratio.</p>
 						<ul>
 							<li>Prevents visual distortion</li>
@@ -996,9 +996,9 @@
 			<section class="section" id="scripting">
 				<div class="code-panel">
 					<div>
-						<p class="kicker">Semantic overlays</p>
+						<p class="kicker">Separate layers</p>
 						<h2>Script the controls, keep the artwork.</h2>
-						<p>When Photoshop effects are present, <code>RenderedDesign</code> preserves the exact look while aligned Roblox controls remain available for interaction.</p>
+						<p>Every design layer is its own named Roblox object, with effects drawn into it. Layers named as buttons become clickable.</p>
 						<a class="button" href="https://github.com/qzhcore/UI-Importer-Pro-/blob/main/docs/SCRIPTING.md">Open scripting guide</a>
 					</div>
 					<pre><code>local gui = playerGui:WaitForChild(
@@ -1048,11 +1048,11 @@ end</code></pre>
 				<div style="margin-top: 44px">
 					<details>
 						<summary>Which PSD files are supported?</summary>
-						<p>Standard PSD, RGB, 8-bit documents with raw or RLE layer pixels, up to Studio's 100 MB file-picker limit. PSB, CMYK, 16/32-bit, and ZIP-compressed individual layer pixels are not supported yet.</p>
+						<p>Standard RGB or grayscale PSD at 8 or 16 bits per channel, up to Studio's 100 MB file-picker limit. PSB, CMYK, and 32-bit documents are not supported yet.</p>
 					</details>
 					<details>
-						<summary>Why is there a RenderedDesign object?</summary>
-						<p>It preserves the exact Photoshop composite when the source uses effects Roblox cannot recreate natively. Transparent, named Roblox objects remain aligned above it for scripting.</p>
+						<summary>Will the imported pictures stay in my place?</summary>
+						<p>Choose Upload to my account to keep them. Preview pictures are temporary and can disappear when the place is reopened or published.</p>
 					</details>
 					<details>
 						<summary>Does responsive mean every design automatically works in portrait?</summary>

@@ -30,36 +30,42 @@ Verify that it is:
 
 - a standard `.psd`, not a `.psb`;
 - RGB color mode;
-- 8 bits per channel; and
+- 8 or 16 bits per channel; and
 - no larger than Studio's 100 MB local-file limit.
 
-CMYK, 16/32-bit documents, PSB, and ZIP-compressed individual layer pixels are
-not supported in this beta.
+CMYK, 32-bit documents, and PSB are not supported in this beta.
 
 ## The import is blank or gray
 
 - Confirm the import completed with a green status message.
 - Expand the generated root and `Canvas` in Explorer.
-- Check that `Canvas.RenderedDesign` is visible when it exists.
+- If several screens were imported, only the first `ScreenGui` is `Enabled`.
 - Make sure no old full-screen Frame from another GUI is covering the import.
 - Test the generated `ScreenGui` in Play mode under `PlayerGui`.
 
-## Photoshop effects look different
+## The pictures disappeared after reopening the place
 
-When effects are detected, UI Importer Pro preserves the rendered PSD
-composition in `RenderedDesign`. Keep that object visible. Roblox-native
-strokes, gradients, and shadows cannot recreate every Photoshop effect exactly.
+They were imported with **Preview (temporary)** storage. Import again with
+**Upload to my account** to store them as Roblox image assets.
 
-The semantic overlay objects are designed for scripting and may be transparent.
-Changing one overlay does not automatically repaint the composite artwork.
+## Something looks different from the design
+
+Check **View → Output**. The importer lists everything it could not reproduce,
+such as adjustment layers, custom Figma shaders, or unsupported image formats.
+If text looks slightly different, import with **Always exact pictures**.
+
+A layer with a blend mode looks right only where it was designed, because the
+blend with its background is drawn into the picture.
 
 ## The design stretches
 
-Re-import with **Preserve aspect**. Adaptive mode fills the screen and can
-stretch a fixed-ratio design.
+Re-import with **Keep proportions**. Empty space on screens with another shape is
+expected and prevents distortion.
 
-Preserve-aspect mode can create empty space on devices with a different aspect
-ratio. That is expected and prevents distortion.
+## Studio or the game is slow with an imported screen
+
+Very detailed screens can contain thousands of pictures. Import with
+**Merge pictures**, and import only the screens you need.
 
 ## The design is too small on a phone
 
@@ -83,20 +89,10 @@ These classes need Roblox content after import:
 - `ViewportFrame`: add a `Camera` and 3D instances.
 - `VideoFrame`: assign an uploaded Roblox video asset.
 
-## A Figma image or effect looks soft
+## A picture looks soft
 
-Lossless PNG fills are decoded into native artwork. JPEG/WebP fills, complex
-vectors, masks, non-linear gradients, inner shadows, and blur use the embedded
-Figma preview when the `.fig` archive includes one. Keep `RenderedDesign`
-visible; the transparent objects above it are semantic controls for scripting.
-
-The preview resolution is chosen by the exporting application, so a large
-design can still look softer than the source. The importer upscales and
-sharpens that preview and keeps supported independent layers native, but it
-cannot recreate detail that was never stored in the archive. Re-export the
-`.fig` after opening the correct page and zooming to the intended composition.
-If the archive has no preview, unsupported visuals fall back to native
-approximations and the plugin reports a warning.
+Pictures are drawn at the size of the design, so a small design looks soft on a
+large screen. Design at 1920×1080 or larger for full-screen UI.
 
 ## Re-import created a duplicate
 

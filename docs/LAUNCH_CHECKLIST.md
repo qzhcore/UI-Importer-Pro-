@@ -1,15 +1,15 @@
 # Beta Launch Checklist
 
-Use this list for 0.3.0-beta.3 and future public betas.
+Use this list for 0.5.0-beta.1 and future public betas.
 
 ## Product
 
 - [x] Toolbar name, icon, hover text, and dock widget are present.
 - [x] PSD import succeeds on the beta test document.
 - [x] Imported output is created under `StarterGui`.
-- [x] Photoshop effects are preserved through `RenderedDesign`.
+- [x] Photoshop effects are drawn into each layer.
 - [x] Semantic Roblox controls are available for scripting.
-- [x] Adaptive and preserve-aspect modes are available.
+- [x] Keep-proportions and stretch-to-fill modes are available.
 - [x] Lint, format, and Rojo build checks pass.
 - [ ] Repeat the smoke test on a clean Studio installation.
 - [ ] Test one PSD without effects and one native `.fig`.
@@ -28,7 +28,7 @@ Use this list for 0.3.0-beta.3 and future public betas.
 - [ ] Enable Issues and private vulnerability reporting.
 - [ ] Configure GitHub Pages to use **GitHub Actions**.
 - [ ] Add basic branch protection for `main`.
-- [ ] Create and push the `v0.3.0-beta.3` tag.
+- [ ] Create and push the `v0.5.0-beta.1` tag.
 - [ ] Verify the release contains the generated `UIImporterPro.rbxm`.
 - [ ] Download the release asset and compare its SHA-256 to the validated build.
 
@@ -75,8 +75,8 @@ After the launch pull request is merged and the `main` build is green:
 ```bash
 git switch main
 git pull --ff-only
-git tag -a v0.3.0-beta.3 -m "UI Importer Pro 0.3.0 beta 3"
-git push origin v0.3.0-beta.3
+git tag -a v0.5.0-beta.1 -m "UI Importer Pro 0.5.0 beta 1"
+git push origin v0.5.0-beta.1
 ```
 
 The release workflow builds `UIImporterPro.rbxm` from the tagged source and
