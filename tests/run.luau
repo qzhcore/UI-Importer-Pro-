@@ -1,28 +1,17 @@
-local FigmaLayout = require("../src/Logic/FigmaLayout")
-local FigmaVisual = require("../src/Logic/FigmaVisual")
-local Deflate = require("../src/Logic/Deflate")
-local ImageResampler = require("../src/Logic/ImageResampler")
-local fs = require("@lune/fs")
+local Designs = require("./support/designs")
+local Load = require("./support/load")
+local Renderer = require("./support/renderer")
 
-local function loadPngDecoder()
-	local deflateToken = {}
-	local source = fs.readFile("src/Logic/PngDecoder.luau")
-	local chunk, compileError = loadstring(source, "@src/Logic/PngDecoder.luau")
-	assert(chunk, compileError)
-	setfenv(
-		chunk,
-		setmetatable({
-			script = { Parent = { Deflate = deflateToken } },
-			require = function(token)
-				assert(token == deflateToken, "Unexpected PngDecoder dependency")
-				return Deflate
-			end,
-		}, { __index = getfenv(0) })
-	)
-	return chunk()
-end
-
-local PngDecoder = loadPngDecoder()
+local PngDecoder = Load.module("PngDecoder")
+local Raster = Load.module("Raster")
+local NativeShape = Load.module("NativeShape")
+local AssetUploader = Load.module("AssetUploader")
+local LayerNames = Load.module("LayerNames")
+local PsdParser = Load.module("PsdParser")
+local PsdScene = Load.module("PsdScene")
+local FigParser = Load.module("FigParser")
+local FigScene = Load.module("FigScene")
+local DesignImporter = Load.module("DesignImporter")
 
 local passed = 0
 
@@ -36,12 +25,6 @@ local function expectEqual(actual, expected, message)
 	end
 end
 
-local function expectNear(actual, expected, message)
-	if math.abs(actual - expected) > 1e-6 then
-		fail(string.format("%s: expected %.6f, got %.6f", message, expected, actual))
-	end
-end
-
 local function test(name, callback)
 	local ok, message = pcall(callback)
 	if not ok then
@@ -50,285 +33,6 @@ local function test(name, callback)
 	passed = passed + 1
 	print("PASS " .. name)
 end
-
-local function resolveAxis(axis, parentSize)
-	local size = axis.sizeScale * parentSize + axis.sizeOffset
-	local anchorPosition = axis.positionScale * parentSize + axis.positionOffset
-	return anchorPosition - axis.anchor * size, size
-end
-
-test("maps native Kiwi auto-layout fields", function()
-	local mapped = FigmaLayout.fromWireNode({
-		stackMode = "HORIZONTAL",
-		stackSpacing = 12,
-		stackHorizontalPadding = 10,
-		stackPaddingRight = 14,
-		stackVerticalPadding = 16,
-		stackPaddingBottom = 18,
-		stackPrimaryAlignItems = "SPACE_BETWEEN",
-		stackCounterAlignItems = "CENTER",
-		stackPrimarySizing = "FIXED",
-		stackCounterSizing = "RESIZE_TO_FIT_WITH_IMPLICIT_SIZE",
-		stackWrap = "WRAP",
-		stackCounterAxisSpacing = 20,
-		stackChildAlignSelf = "STRETCH",
-		stackChildPrimaryGrow = 1,
-		stackPositioning = "ABSOLUTE",
-	})
-	expectEqual(mapped.layoutMode, "HORIZONTAL", "layout mode")
-	expectEqual(mapped.layoutGap, 12, "gap")
-	expectEqual(mapped.paddingLeft, 10, "left padding")
-	expectEqual(mapped.paddingRight, 14, "right padding")
-	expectEqual(mapped.paddingTop, 16, "top padding")
-	expectEqual(mapped.paddingBottom, 18, "bottom padding")
-	expectEqual(mapped.primaryAxisAlignItems, "SPACE_BETWEEN", "primary alignment")
-	expectEqual(mapped.counterAxisAlignItems, "CENTER", "counter alignment")
-	expectEqual(mapped.primaryAxisSizingMode, "FIXED", "primary sizing")
-	expectEqual(mapped.counterAxisSizingMode, "RESIZE_TO_FIT_WITH_IMPLICIT_SIZE", "counter sizing")
-	expectEqual(mapped.layoutWrap, "WRAP", "wrap")
-	expectEqual(mapped.counterAxisSpacing, 20, "wrapped-line gap")
-	expectEqual(mapped.layoutAlign, "STRETCH", "child alignment")
-	expectEqual(mapped.layoutGrow, 1, "child grow")
-	expectEqual(mapped.layoutPositioning, "ABSOLUTE", "absolute positioning")
-end)
-
-test("maps native Kiwi constraints", function()
-	local mapped = FigmaLayout.fromWireNode({
-		horizontalConstraint = "MAX",
-		verticalConstraint = "CENTER",
-	})
-	expectEqual(mapped.constraints.horizontal, "MAX", "horizontal constraint")
-	expectEqual(mapped.constraints.vertical, "CENTER", "vertical constraint")
-end)
-
-test("keeps compatibility aliases", function()
-	local mapped = FigmaLayout.fromWireNode({
-		stackPaddingLeft = 3,
-		stackPaddingTop = 4,
-		primaryAxisAlignItems = "MIN",
-		layoutGrow = 1,
-		constraints = { horizontal = "SCALE", vertical = "STRETCH" },
-	})
-	expectEqual(mapped.paddingLeft, 3, "legacy left padding")
-	expectEqual(mapped.paddingTop, 4, "legacy top padding")
-	expectEqual(mapped.primaryAxisAlignItems, "MIN", "legacy alignment")
-	expectEqual(mapped.layoutGrow, 1, "legacy grow")
-	expectEqual(mapped.constraints.vertical, "STRETCH", "legacy constraints")
-end)
-
-test("MIN remains pinned to the near edge", function()
-	local axis = FigmaLayout.axisFromConstraint("MIN", 10, 20, 100)
-	local near, size = resolveAxis(axis, 200)
-	expectNear(near, 10, "near edge")
-	expectNear(size, 20, "size")
-end)
-
-test("MAX remains pinned to the far edge", function()
-	local axis = FigmaLayout.axisFromConstraint("MAX", 60, 20, 100)
-	local near, size = resolveAxis(axis, 200)
-	expectNear(near, 160, "near edge")
-	expectNear(200 - near - size, 20, "far margin")
-end)
-
-test("CENTER retains its center offset", function()
-	local axis = FigmaLayout.axisFromConstraint("CENTER", 35, 20, 100)
-	local near, size = resolveAxis(axis, 200)
-	expectNear(near, 85, "near edge")
-	expectNear(near + size / 2 - 100, -5, "center offset")
-end)
-
-test("STRETCH retains both edge margins", function()
-	local axis = FigmaLayout.axisFromConstraint("STRETCH", 10, 70, 100)
-	local near, size = resolveAxis(axis, 200)
-	expectNear(near, 10, "near margin")
-	expectNear(size, 170, "stretched size")
-	expectNear(200 - near - size, 20, "far margin")
-end)
-
-test("STRETCH preserves negative overflow margins", function()
-	local axis = FigmaLayout.axisFromConstraint("STRETCH", -5, 120, 100)
-	local near, size = resolveAxis(axis, 200)
-	expectNear(near, -5, "overflowing near margin")
-	expectNear(200 - near - size, -15, "overflowing far margin")
-end)
-
-test("SCALE remains proportional", function()
-	local axis = FigmaLayout.axisFromConstraint("SCALE", 10, 20, 100)
-	local near, size = resolveAxis(axis, 200)
-	expectNear(near, 20, "scaled near edge")
-	expectNear(size, 40, "scaled size")
-end)
-
-test("unknown constraints safely use Figma MIN default", function()
-	local axis = FigmaLayout.axisFromConstraint("FUTURE_VALUE", 10, 20, 100)
-	local near, size = resolveAxis(axis, 200)
-	expectNear(near, 10, "near edge")
-	expectNear(size, 20, "size")
-end)
-
-test("sizeless groups derive bounds from descendants", function()
-	local bounds = FigmaLayout.getEffectiveBounds({
-		left = 1,
-		top = 2,
-		width = 0,
-		height = 0,
-		children = {
-			{ left = 20, top = 30, width = 40, height = 50 },
-			{ left = 70, top = 10, width = 10, height = 20 },
-		},
-	})
-	expectEqual(bounds.left, 20, "left")
-	expectEqual(bounds.top, 10, "top")
-	expectEqual(bounds.width, 60, "width")
-	expectEqual(bounds.height, 70, "height")
-end)
-
-test("auto-layout flow takes precedence over constraints", function()
-	expectEqual(FigmaLayout.geometryMode({ mode = "HORIZONTAL" }, "AUTO", {}), "AUTO_LAYOUT", "mode")
-	expectEqual(FigmaLayout.geometryMode({ mode = "HORIZONTAL" }, nil, {}), "AUTO_LAYOUT", "missing AUTO")
-end)
-
-test("absolute auto-layout children use constraints", function()
-	expectEqual(
-		FigmaLayout.geometryMode({ mode = "VERTICAL" }, "ABSOLUTE", { horizontal = "MAX" }),
-		"CONSTRAINTS",
-		"mode"
-	)
-end)
-
-test("PSD-style layers stay on legacy geometry", function()
-	expectEqual(FigmaLayout.geometryMode(nil, nil, nil), "LEGACY", "mode")
-end)
-
-test("auto-layout children keep baked size and request flex behavior", function()
-	local size = FigmaLayout.autoLayoutChildSize(
-		{ layoutGrow = 1, layoutAlign = "STRETCH" },
-		{ width = 120, height = 40 },
-		{ mode = "HORIZONTAL" }
-	)
-	expectEqual(size.x.offset, 120, "primary width")
-	expectEqual(size.y.offset, 40, "cross height basis")
-	expectEqual(size.y.scale, 0, "stretch avoids parent-size overflow")
-	expectEqual(size.grow, true, "grow")
-	expectEqual(size.stretch, true, "stretch")
-end)
-
-test("recognizes wire and Plugin API hug modes", function()
-	expectEqual(FigmaLayout.isHugSizing("RESIZE_TO_FIT"), true, "legacy wire hug")
-	expectEqual(FigmaLayout.isHugSizing("RESIZE_TO_FIT_WITH_IMPLICIT_SIZE"), true, "current wire hug")
-	expectEqual(FigmaLayout.isHugSizing("AUTO"), true, "Plugin API hug")
-	expectEqual(FigmaLayout.isHugSizing("FIXED"), false, "fixed sizing")
-end)
-
-test("normalizes native Kiwi gradient paints", function()
-	local paint = FigmaVisual.normalizePaint({
-		type = "GRADIENT_LINEAR",
-		opacity = 0.5,
-		stops = {
-			{ position = 1, color = { r = 0, g = 0, b = 1, a = 1 } },
-			{ position = 0, color = { r = 1, g = 0, b = 0, a = 0.8 } },
-		},
-		transform = { m00 = 1, m01 = 0, m02 = 0, m10 = 1, m11 = 1, m12 = 0 },
-	})
-	expectEqual(paint.gradientStops[1].position, 0, "sorted first stop")
-	expectNear(paint.gradientStops[1].color.a, 0.4, "paint opacity")
-	expectEqual(paint.gradientStops[2].position, 1, "sorted last stop")
-	local geometry = FigmaVisual.gradientGeometry(paint)
-	expectNear(geometry.rotation, 45, "gradient rotation")
-end)
-
-test("converts Kiwi binary image hashes to archive names", function()
-	expectEqual(FigmaVisual.imageHashToHex(string.char(0, 15, 255)), "000fff", "binary hash")
-	expectEqual(
-		FigmaVisual.imageHashToHex("AABBCCDDEEFF00112233445566778899AABBCCDD"),
-		"aabbccddeeff00112233445566778899aabbccdd",
-		"hex hash"
-	)
-end)
-
-test("captures independent corner radii", function()
-	local corners = FigmaVisual.cornerRadii({
-		cornerRadius = 2,
-		rectangleTopLeftCornerRadius = 4,
-		rectangleTopRightCornerRadius = 6,
-		rectangleBottomRightCornerRadius = 8,
-		rectangleBottomLeftCornerRadius = 10,
-		rectangleCornerRadiiIndependent = true,
-	})
-	expectEqual(corners.topLeft, 4, "top-left")
-	expectEqual(corners.topRight, 6, "top-right")
-	expectEqual(corners.bottomRight, 8, "bottom-right")
-	expectEqual(corners.bottomLeft, 10, "bottom-left")
-	expectEqual(corners.independent, true, "independent flag")
-end)
-
-test("captures Figma effects and font metadata", function()
-	local effects = FigmaVisual.normalizeEffects({
-		{
-			type = "DROP_SHADOW",
-			color = { r = 1, g = 0, b = 0, a = 0.5 },
-			offset = { x = 3, y = 4 },
-			radius = 8,
-			spread = 2,
-		},
-	})
-	expectEqual(effects[1].type, "DROP_SHADOW", "effect type")
-	expectEqual(effects[1].offsetX, 3, "shadow x")
-	expectEqual(effects[1].radius, 8, "shadow radius")
-	local font = FigmaVisual.fontInfo({ fontName = { family = "Inter", style = "Extra Bold Italic" } })
-	expectEqual(font.family, "Inter", "font family")
-	expectEqual(font.weight, 800, "font weight")
-	expectEqual(font.italic, true, "font italic")
-end)
-
-test("keeps supported hybrid leaves native and propagates fallback to parents", function()
-	local supportedLeaf = { requiresRenderedFallback = false, children = {} }
-	local unsupportedLeaf = { requiresRenderedFallback = true, children = {} }
-	local supportedSibling = { requiresRenderedFallback = false, children = {} }
-	local root = {
-		requiresRenderedFallback = false,
-		children = { supportedLeaf, unsupportedLeaf },
-	}
-	FigmaVisual.updateSubtreeFallback(root)
-	FigmaVisual.updateSubtreeFallback(supportedSibling)
-	expectEqual(supportedLeaf.subtreeRequiresRenderedFallback, false, "supported leaf")
-	expectEqual(unsupportedLeaf.subtreeRequiresRenderedFallback, true, "unsupported leaf")
-	expectEqual(root.subtreeRequiresRenderedFallback, true, "fallback parent")
-	expectEqual(supportedSibling.subtreeRequiresRenderedFallback, false, "native sibling")
-
-	local forcedChild = { requiresRenderedFallback = false, children = {} }
-	local forcedGroup = {
-		requiresRenderedFallback = true,
-		forcesDescendantFallback = true,
-		children = { forcedChild },
-	}
-	FigmaVisual.updateSubtreeFallback(forcedGroup)
-	expectEqual(forcedChild.subtreeRequiresRenderedFallback, true, "group-composited child")
-
-	local mask = { requiresRenderedFallback = true, isMask = true, children = {} }
-	local maskedSibling = { requiresRenderedFallback = false, children = {} }
-	local maskGroup = { requiresRenderedFallback = false, children = { mask, maskedSibling } }
-	FigmaVisual.updateSubtreeFallback(maskGroup)
-	expectEqual(maskedSibling.subtreeRequiresRenderedFallback, true, "masked sibling")
-end)
-
-test("upscales and sharpens Figma previews without changing flat colors", function()
-	local pixels = buffer.create(2 * 2 * 4)
-	for pixel = 0, 3 do
-		local offset = pixel * 4
-		buffer.writeu8(pixels, offset, 40)
-		buffer.writeu8(pixels, offset + 1, 80)
-		buffer.writeu8(pixels, offset + 2, 120)
-		buffer.writeu8(pixels, offset + 3, 200)
-	end
-	local resized = ImageResampler.upscaleSharpened({ width = 2, height = 2, pixels = pixels }, 8, 8)
-	expectEqual(resized.width, 8, "upscaled width")
-	expectEqual(resized.height, 8, "upscaled height")
-	expectEqual(buffer.readu8(resized.pixels, 0), 40, "flat red")
-	expectEqual(buffer.readu8(resized.pixels, 1), 80, "flat green")
-	expectEqual(buffer.readu8(resized.pixels, 2), 120, "flat blue")
-	expectEqual(buffer.readu8(resized.pixels, 3), 200, "flat alpha")
-end)
 
 local function u32be(value)
 	return string.char(
@@ -489,4 +193,328 @@ test("reconstructs all five PNG row filters", function()
 	expectEqual(buffer.readu8(decoded.pixels, 16), 40, "filter Paeth")
 end)
 
-print(string.format("All %d Figma importer regression tests passed.", passed))
+-- End to end --------------------------------------------------------------------
+local function pixel(image, x: number, y: number)
+	local offset = ((y - image.y) * image.w + x - image.x) * 4
+	return {
+		buffer.readu8(image.data, offset),
+		buffer.readu8(image.data, offset + 1),
+		buffer.readu8(image.data, offset + 2),
+		buffer.readu8(image.data, offset + 3),
+	}
+end
+
+local function expectPixel(image, x: number, y: number, expected, message: string)
+	local actual = pixel(image, x, y)
+	for channel = 1, 4 do
+		if math.abs(actual[channel] - expected[channel]) > 2 then
+			fail(
+				string.format(
+					"%s at %d,%d: expected %s, got %s",
+					message,
+					x,
+					y,
+					table.concat(expected, ","),
+					table.concat(actual, ",")
+				)
+			)
+		end
+	end
+end
+
+local function expectBelow(actual: number, limit: number, message: string)
+	if actual > limit then
+		fail(string.format("%s: %.3f is above %.3f", message, actual, limit))
+	end
+end
+
+local function renderRoot(root, width: number, height: number)
+	return Renderer.render(root, width, height, Load.pages, Raster, NativeShape)
+end
+
+local function find(root, name: string)
+	return root:FindFirstChild(name, true) or fail("missing instance " .. name)
+end
+
+local PSD = Designs.psd(64, 48, {
+	{ name = "Back", left = 0, top = 0, width = 64, height = 48, color = { 200, 100, 50, 255 } },
+	{ name = "</Layer group>", section = 3 },
+	{ name = "Shade", left = 8, top = 8, width = 20, height = 20, color = { 128, 128, 128, 255 }, blend = "mul " },
+	{
+		name = "Masked",
+		left = 32,
+		top = 8,
+		width = 24,
+		height = 24,
+		color = { 0, 0, 255, 255 },
+		mask = { 40, 12, 8, 8 },
+	},
+	{ name = "Buy Button", section = 1, opacity = 128, blend = "norm" },
+	{ name = "Half", left = 4, top = 36, width = 10, height = 8, color = { 255, 255, 255, 255 }, opacity = 128 },
+	{ name = "Clip", left = 0, top = 38, width = 64, height = 4, color = { 0, 255, 0, 255 }, clipping = true },
+})
+
+test("PSD: opacity, blend modes, masks, groups and clipping match Photoshop", function()
+	local scene = PsdScene.build(PsdParser.parse(PSD), {})
+	expectPixel(scene.preview, 60, 2, { 200, 100, 50, 255 }, "background")
+	-- The isolated group multiplies against nothing, then blends at 50%.
+	expectPixel(scene.preview, 12, 12, { 164, 114, 89, 255 }, "layer in half-visible group")
+	expectPixel(scene.preview, 44, 16, { 100, 50, 153, 255 }, "inside mask")
+	expectPixel(scene.preview, 36, 16, { 200, 100, 50, 255 }, "outside mask")
+	expectPixel(scene.preview, 6, 37, { 228, 178, 153, 255 }, "half opacity")
+	expectPixel(scene.preview, 6, 40, { 100, 178, 25, 255 }, "clipped layer")
+	expectPixel(scene.preview, 30, 40, { 200, 100, 50, 255 }, "outside clipping base")
+end)
+
+test("PSD: the built Roblox UI looks like the design", function()
+	local session = DesignImporter.openData("Shop.psd", PSD)
+	local ok, message, roots = DesignImporter.import(session, session.screens, {}, function() end)
+	expectEqual(ok, true, message)
+	local scene = PsdScene.build(PsdParser.parse(PSD), {})
+	expectBelow(Renderer.difference(renderRoot(roots[1], 64, 48), scene.preview), 0.6, "difference from the design")
+	expectEqual(roots[1].Name, "Shop", "root name")
+	expectEqual(find(roots[1], "BuyButton").ClassName, "ImageButton", "button role")
+	expectEqual(
+		find(roots[1], "Canvas"):FindFirstChildOfClass("UIAspectRatioConstraint") ~= nil,
+		true,
+		"keeps proportions"
+	)
+end)
+
+local WHITE = { r = 1, g = 1, b = 1, a = 1 }
+local RED = { r = 1, g = 0, b = 0, a = 1 }
+local function solid(color, blendMode: string?)
+	return { type = "SOLID", color = color, opacity = 1, visible = true, blendMode = blendMode or "NORMAL" }
+end
+local BLUE_FILL = solid({ r = 0, g = 0, b = 1, a = 1 })
+
+local FIG = Designs.fig({
+	{
+		type = "FRAME",
+		name = "Menu",
+		x = 500,
+		y = 900,
+		size = { x = 1000, y = 500 },
+		fillPaints = { solid({ r = 0.2, g = 0.4, b = 0.6, a = 1 }) },
+		children = {
+			{
+				type = "ROUNDED_RECTANGLE",
+				name = "Card",
+				x = 100,
+				y = 100,
+				size = { x = 200, y = 100 },
+				cornerRadius = 20,
+				fillPaints = { solid(RED) },
+				strokePaints = { solid(WHITE) },
+				strokeWeight = 10,
+				strokeAlign = "INSIDE",
+			},
+			{
+				type = "RECTANGLE",
+				name = "Fade",
+				x = 400,
+				y = 100,
+				size = { x = 100, y = 200 },
+				fillPaints = {
+					{
+						type = "GRADIENT_LINEAR",
+						opacity = 1,
+						visible = true,
+						blendMode = "NORMAL",
+						stops = {
+							{ color = WHITE, position = 0 },
+							{ color = { r = 0, g = 0, b = 0, a = 1 }, position = 1 },
+						},
+						transform = { m00 = 0, m01 = 1, m02 = 0, m10 = -1, m11 = 0, m12 = 1 },
+					},
+				},
+			},
+			{
+				type = "RECTANGLE",
+				name = "Tint",
+				x = 150,
+				y = 120,
+				size = { x = 50, y = 50 },
+				fillPaints = { solid({ r = 0.5, g = 0.5, b = 0.5, a = 1 }) },
+				blendMode = "MULTIPLY",
+			},
+			{
+				type = "FRAME",
+				name = "Mask group",
+				x = 600,
+				y = 100,
+				size = { x = 200, y = 200 },
+				resizeToFit = true,
+				children = {
+					{
+						type = "ELLIPSE",
+						name = "Mask",
+						size = { x = 100, y = 100 },
+						mask = true,
+						fillPaints = { solid(WHITE) },
+					},
+					{ type = "RECTANGLE", name = "Fill", size = { x = 200, y = 200 }, fillPaints = { BLUE_FILL } },
+				},
+			},
+			{
+				type = "RECTANGLE",
+				name = "Shadow",
+				x = 100,
+				y = 300,
+				size = { x = 100, y = 100 },
+				fillPaints = { solid(WHITE) },
+				effects = {
+					{
+						type = "DROP_SHADOW",
+						color = { r = 0, g = 0, b = 0, a = 1 },
+						offset = { x = 40, y = 0 },
+						radius = 0,
+						spread = 0,
+						visible = true,
+						blendMode = "NORMAL",
+					},
+				},
+			},
+			{
+				type = "FRAME",
+				name = "Dim",
+				x = 850,
+				y = 300,
+				size = { x = 100, y = 100 },
+				opacity = 0.5,
+				children = {
+					{ type = "RECTANGLE", name = "A", size = { x = 80, y = 80 }, fillPaints = { solid(RED) } },
+					{
+						type = "RECTANGLE",
+						name = "B",
+						x = 40,
+						y = 40,
+						size = { x = 90, y = 90 },
+						fillPaints = { BLUE_FILL },
+					},
+				},
+			},
+			{
+				type = "RECTANGLE",
+				name = "Hidden",
+				visible = false,
+				size = { x = 900, y = 400 },
+				fillPaints = { solid(RED) },
+			},
+		},
+	},
+	{ type = "FRAME", name = "HUD", x = 3000, size = { x = 200, y = 100 }, fillPaints = { solid(RED) } },
+})
+
+test("FIG: lists every screen separately", function()
+	local document = FigParser.parse(FIG)
+	expectEqual(#document.screens, 2, "screen count")
+	expectEqual(document.screens[1].name, "Menu", "first screen")
+	expectEqual(document.screens[2].width, 200, "second screen width")
+end)
+
+test("FIG: draws fills, strokes, gradients, blends, masks, shadows and opacity", function()
+	local document = FigParser.parse(FIG)
+	local scene = FigScene.build(document, document.screens[1])
+	local scale = scene.scale
+	local function at(x: number, y: number, expected, message: string)
+		expectPixel(scene.preview, math.floor(x * scale), math.floor(y * scale), expected, message)
+	end
+	at(20, 20, { 51, 102, 153, 255 }, "frame fill")
+	at(101, 101, { 51, 102, 153, 255 }, "outside the rounded corner")
+	at(200, 104, { 255, 255, 255, 255 }, "inside stroke")
+	at(250, 150, { 255, 0, 0, 255 }, "card fill")
+	at(170, 150, { 128, 0, 0, 255 }, "multiply blend")
+	at(450, 150, { 191, 191, 191, 255 }, "vertical gradient")
+	at(650, 150, { 0, 0, 255, 255 }, "inside the mask")
+	at(603, 103, { 51, 102, 153, 255 }, "outside the mask")
+	at(220, 350, { 0, 0, 0, 255 }, "drop shadow")
+	at(860, 310, { 153, 51, 77, 255 }, "group opacity")
+	at(920, 370, { 26, 51, 204, 255 }, "overlap in a half-visible group")
+	at(960, 390, { 51, 102, 153, 255 }, "frame clips its children")
+end)
+
+test("FIG: only chosen screens are built, and match at other screen sizes", function()
+	local session = DesignImporter.openData("Game.fig", FIG)
+	local ok, message, roots = DesignImporter.import(session, { session.screens[1] }, {}, function() end)
+	expectEqual(ok, true, message)
+	expectEqual(#roots, 1, "root count")
+	local document = FigParser.parse(FIG)
+	local scene = FigScene.build(document, document.screens[1])
+	local full = renderRoot(roots[1], scene.width, scene.height)
+	expectBelow(Renderer.difference(full, scene.preview), 0.3, "difference at design size")
+	-- Half size, with every measurement expected to shrink along.
+	local half = renderRoot(roots[1], scene.width // 2, scene.height // 2)
+	local reference = Raster.halve(scene.preview)
+	expectBelow(Renderer.difference(half, reference), 1, "difference at half size")
+	local card = find(roots[1], "Card")
+	expectEqual(card.ClassName, "Frame", "simple shapes are native")
+	expectEqual(card:FindFirstChildOfClass("UIStroke").StrokeSizingMode.Name, "ScaledSize", "stroke scales")
+	expectEqual(find(roots[1], "Dim").ClassName, "CanvasGroup", "group opacity")
+end)
+
+test("FIG: merging pictures keeps the look with fewer objects", function()
+	local session = DesignImporter.openData("Game.fig", FIG)
+	local _, _, plain = DesignImporter.import(session, { session.screens[1] }, {}, function() end)
+	local _, _, merged = DesignImporter.import(session, { session.screens[1] }, { mergeArtwork = true }, function() end)
+	local width, height = 500, 250
+	expectBelow(
+		Renderer.difference(renderRoot(plain[1], width, height), renderRoot(merged[1], width, height)),
+		0.6,
+		"difference"
+	)
+	expectEqual(#merged[1]:GetDescendants() < #plain[1]:GetDescendants(), true, "fewer objects")
+end)
+
+test("import can be cancelled and uploads retry when rate limited", function()
+	local session = DesignImporter.openData("Shop.psd", PSD)
+	local ok, message = DesignImporter.import(session, session.screens, {
+		isCancelled = function()
+			return true
+		end,
+	}, function() end)
+	expectEqual(ok, false, "cancelled")
+	expectEqual(message, "Import cancelled.", "cancel message")
+	local uploaded = DesignImporter.import(session, session.screens, { imageStorage = "Permanent" }, function() end)
+	expectEqual(uploaded, true, "upload after a retry")
+	expectEqual(Load.uploads >= 2, true, "retried")
+end)
+
+test("packs large, repeated and smooth artwork", function()
+	local function noise(x: number, y: number, w: number, h: number)
+		local image = Raster.image(x, y, w, h)
+		for index = 0, w * h - 1 do
+			buffer.writeu32(image.data, index * 4, 0xFF000000 + (index * 7919) % 16777216)
+		end
+		return image
+	end
+	local large, copy = noise(0, 0, 1500, 40), noise(9, 9, 1500, 40)
+	local smooth = Raster.image(0, 0, 256, 256)
+	for index = 0, 65535 do
+		buffer.writeu32(smooth.data, index * 4, 0xFF000000 + (index % 256) // 2)
+	end
+	local pages, placements = AssetUploader.pack({ large, copy, smooth })
+	expectEqual(#placements[large], 2, "large pictures are split")
+	expectEqual(placements[large], placements[copy], "repeated pictures are stored once")
+	expectEqual(placements[smooth][1].uw < 256, true, "smooth pictures are stored smaller")
+	for _, page in pages do
+		expectEqual(page.w <= 1024 and page.h <= 1024, true, "page size")
+	end
+	local second = placements[large][2]
+	local offset = (second.v * 1024 + second.u) * 4
+	expectEqual(
+		buffer.readu32(pages[second.page].data, offset),
+		buffer.readu32(large.data, second.left * 1500 * 4 // 1),
+		"second tile starts where the first ends"
+	)
+end)
+
+test("layer names choose classes and clean names", function()
+	expectEqual(LayerNames.explicitRole("[Scroll] Inventory"), "ScrollingFrame", "marker")
+	expectEqual(LayerNames.isButton("Buy_Button"), true, "button word")
+	expectEqual(LayerNames.isButton("Buttons"), false, "whole words only")
+	expectEqual(LayerNames.instanceName("[Button] close menu", "X"), "CloseMenu", "clean name")
+	expectEqual(LayerNames.instanceName("1st place", "X"), "_1stPlace", "leading digit")
+end)
+
+print(string.format("All %d importer tests passed.", passed))

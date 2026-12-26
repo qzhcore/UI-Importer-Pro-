@@ -21,9 +21,9 @@ responsive, script-ready Roblox UI.
 
 1. Install `UIImporterPro.rbxm` in Studio's Plugins folder.
 2. Open **UI Importer Pro** from the Plugins tab.
-3. Choose `ScreenGui`, `SurfaceGui`, or `BillboardGui`.
-4. Choose **Adaptive** or **Preserve aspect**.
-5. Import a compatible PSD or native `.fig`.
+3. Choose a PSD or native `.fig`, and tick the Figma screens you want.
+4. Choose the root class, sizing, layer, text, and image options.
+5. Click **Import**.
 6. Inspect the generated root under `StarterGui`.
 7. Script the named semantic controls and test in Device Emulator.
 

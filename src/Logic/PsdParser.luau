@@ -1,458 +1,383 @@
+--!native
+--!optimize 2
+-- Reads the PSD container into layers with pixels, masks, effects and text.
+-- Drawing decisions live in PsdScene.
+local Deflate = require(script.Parent.Deflate)
+local PsdDescriptor = require(script.Parent.PsdDescriptor)
+local Yield = require(script.Parent.Yield)
+
 local PsdParser = {}
 
-local PSD_SIGNATURE = "8BPS"
-local PSD_VERSION = 1
-local RGB_COLOR_MODE = 3
-local RAW_COMPRESSION = 0
-local RLE_COMPRESSION = 1
+local readu8, writeu8 = buffer.readu8, buffer.writeu8
 
-local function makeReader(data)
-	local reader = {
-		data = data,
-		position = 1,
-		length = #data,
-	}
+local BLEND_MODES = {
+	["pass"] = "PASS_THROUGH",
+	["norm"] = "NORMAL",
+	["diss"] = "NORMAL",
+	["dark"] = "DARKEN",
+	["mul "] = "MULTIPLY",
+	["idiv"] = "COLOR_BURN",
+	["lbrn"] = "LINEAR_BURN",
+	["dkCl"] = "DARKER_COLOR",
+	["lite"] = "LIGHTEN",
+	["scrn"] = "SCREEN",
+	["div "] = "COLOR_DODGE",
+	["lddg"] = "LINEAR_DODGE",
+	["lgCl"] = "LIGHTER_COLOR",
+	["over"] = "OVERLAY",
+	["sLit"] = "SOFT_LIGHT",
+	["hLit"] = "HARD_LIGHT",
+	["vLit"] = "VIVID_LIGHT",
+	["lLit"] = "LINEAR_LIGHT",
+	["pLit"] = "PIN_LIGHT",
+	["hMix"] = "HARD_MIX",
+	["diff"] = "DIFFERENCE",
+	["smud"] = "EXCLUSION",
+	["fsub"] = "SUBTRACT",
+	["fdiv"] = "DIVIDE",
+	["hue "] = "HUE",
+	["sat "] = "SATURATION",
+	["colr"] = "COLOR",
+	["lum "] = "LUMINOSITY",
+}
 
-	function reader:ensure(byteCount)
-		if self.position + byteCount - 1 > self.length then
+local ADJUSTMENT_KEYS = {
+	brit = true,
+	levl = true,
+	curv = true,
+	expA = true,
+	vibA = true,
+	["hue "] = true,
+	hue2 = true,
+	blnc = true,
+	blwh = true,
+	phfl = true,
+	mixr = true,
+	clrL = true,
+	nvrt = true,
+	post = true,
+	thrs = true,
+	grdm = true,
+	selc = true,
+}
+
+local function newReader(data: buffer)
+	local reader = { position = 0, length = buffer.len(data) }
+	local function advance(count: number): number
+		local start = reader.position
+		if start + count > reader.length then
 			error("The PSD ended unexpectedly while reading layer data.")
 		end
+		reader.position = start + count
+		return start
 	end
-
-	function reader:readU8()
-		self:ensure(1)
-		local value = string.byte(self.data, self.position)
-		self.position += 1
-		return value
+	function reader.u8(): number
+		return readu8(data, advance(1))
 	end
-
-	function reader:readU16()
-		self:ensure(2)
-		local first, second = string.byte(self.data, self.position, self.position + 1)
-		self.position += 2
-		return (first * 256) + second
+	function reader.u16(): number
+		local at = advance(2)
+		return readu8(data, at) * 256 + readu8(data, at + 1)
 	end
-
-	function reader:readI16()
-		local value = self:readU16()
+	function reader.i16(): number
+		local value = reader.u16()
 		return if value >= 0x8000 then value - 0x10000 else value
 	end
-
-	function reader:readU32()
-		self:ensure(4)
-		local first, second, third, fourth = string.byte(self.data, self.position, self.position + 3)
-		self.position += 4
-		return (first * 0x1000000) + (second * 0x10000) + (third * 0x100) + fourth
+	function reader.u32(): number
+		return bit32.byteswap(buffer.readu32(data, advance(4)))
 	end
-
-	function reader:readI32()
-		local value = self:readU32()
+	function reader.i32(): number
+		local value = reader.u32()
 		return if value >= 0x80000000 then value - 0x100000000 else value
 	end
-
-	function reader:readString(byteCount)
-		self:ensure(byteCount)
-		local value = string.sub(self.data, self.position, self.position + byteCount - 1)
-		self.position += byteCount
-		return value
+	function reader.string(count: number): string
+		return buffer.readstring(data, advance(count), count)
 	end
-
-	function reader:skip(byteCount)
-		self:ensure(byteCount)
-		self.position += byteCount
-	end
-
+	reader.skip = advance
 	return reader
 end
 
-local function readU32At(data, position)
-	if position < 1 or position + 3 > #data then
-		return nil
-	end
-
-	local first, second, third, fourth = string.byte(data, position, position + 3)
-	return (first * 0x1000000) + (second * 0x10000) + (third * 0x100) + fourth
-end
-
-local function decodeUtf16BigEndian(data, position, characterCount)
-	local characters = {}
-	local index = 0
-
-	while index < characterCount do
-		local bytePosition = position + (index * 2)
-		if bytePosition + 1 > #data then
-			break
-		end
-
-		local high, low = string.byte(data, bytePosition, bytePosition + 1)
-		local codepoint = (high * 256) + low
-		index += 1
-
-		if codepoint >= 0xD800 and codepoint <= 0xDBFF and index < characterCount then
-			local nextPosition = position + (index * 2)
-			local nextHigh, nextLow = string.byte(data, nextPosition, nextPosition + 1)
-			local lowSurrogate = (nextHigh * 256) + nextLow
-			if lowSurrogate >= 0xDC00 and lowSurrogate <= 0xDFFF then
-				codepoint = 0x10000 + ((codepoint - 0xD800) * 0x400) + (lowSurrogate - 0xDC00)
-				index += 1
-			end
-		end
-
-		local ok, character = pcall(utf8.char, codepoint)
-		table.insert(characters, if ok then character else utf8.char(0xFFFD))
-	end
-
-	return table.concat(characters)
-end
-
-local function extractTextLayerValue(tagData)
-	local searchPosition = 1
-
-	while searchPosition <= #tagData do
-		local keyPosition = string.find(tagData, "Txt ", searchPosition, true)
-		if not keyPosition then
-			return nil
-		end
-
-		local valueTypePosition = string.find(tagData, "TEXT", keyPosition + 4, true)
-		if valueTypePosition and valueTypePosition - keyPosition <= 16 then
-			local characterCount = readU32At(tagData, valueTypePosition + 4)
-			if characterCount and characterCount >= 0 and characterCount <= 100000 then
-				return decodeUtf16BigEndian(tagData, valueTypePosition + 8, characterCount)
-			end
-		end
-
-		searchPosition = keyPosition + 4
-	end
-
-	return nil
-end
-
-local function readPascalLayerName(reader)
-	local nameLength = reader:readU8()
-	local name = reader:readString(nameLength)
-	local consumed = nameLength + 1
-	local padding = (4 - (consumed % 4)) % 4
-	reader:skip(padding)
-	return name
-end
-
-local function readAdditionalLayerInfo(reader, extraEnd, layer, warnings)
-	while reader.position + 11 <= extraEnd do
-		local signature = reader:readString(4)
-		if signature ~= "8BIM" and signature ~= "8B64" then
-			reader.position -= 4
-			break
-		end
-
-		local key = reader:readString(4)
-		local dataLength = reader:readU32()
-		local dataStart = reader.position
-		local dataEnd = dataStart + dataLength
-
-		if dataEnd > extraEnd then
-			table.insert(
-				warnings,
-				string.format("Layer '%s' contains a truncated '%s' metadata block.", layer.name, key)
-			)
-			reader.position = extraEnd
-			break
-		end
-
-		if key == "luni" and dataLength >= 4 then
-			local characterCount = reader:readU32()
-			local availableCharacters = math.floor((dataEnd - reader.position) / 2)
-			layer.name =
-				decodeUtf16BigEndian(reader.data, reader.position, math.min(characterCount, availableCharacters))
-		elseif key == "lsct" and dataLength >= 4 then
-			layer.sectionType = reader:readU32()
-		elseif key == "TySh" then
-			layer.text = extractTextLayerValue(string.sub(reader.data, dataStart, dataEnd - 1))
-		elseif key == "lfx2" or key == "lrFX" or key == "lmfx" then
-			layer.hasLayerEffects = true
-		end
-
-		reader.position = dataEnd
-		if dataLength % 2 == 1 and reader.position < extraEnd then
-			reader:skip(1)
+-- PackBits. Bounds are checked per row so damaged files fail cleanly.
+local function unpackRow(data: buffer, position: number, finish: number, out: buffer, offset: number, count: number)
+	local target = offset + count
+	while position < finish and offset < target do
+		local control = readu8(data, position)
+		position += 1
+		if control < 128 then
+			local run = math.min(control + 1, target - offset, finish - position)
+			buffer.copy(out, offset, data, position, run)
+			position += control + 1
+			offset += run
+		elseif control > 128 then
+			local run = math.min(257 - control, target - offset)
+			buffer.fill(out, offset, readu8(data, position), run)
+			position += 1
+			offset += run
 		end
 	end
 end
 
-local function decodeRawChannel(reader, pixelCount)
-	local pixels = buffer.create(pixelCount)
-	for index = 0, pixelCount - 1 do
-		buffer.writeu8(pixels, index, reader:readU8())
-	end
-	return pixels
-end
-
-local function decodeRleRow(reader, encodedLength, output, outputOffset, expectedLength)
-	local encodedEnd = reader.position + encodedLength
-	local written = 0
-
-	while reader.position < encodedEnd and written < expectedLength do
-		local control = reader:readU8()
-		if control <= 127 then
-			local literalCount = math.min(control + 1, expectedLength - written)
-			for _ = 1, literalCount do
-				buffer.writeu8(output, outputOffset + written, reader:readU8())
-				written += 1
-			end
-
-			local unusedLiteralBytes = (control + 1) - literalCount
-			if unusedLiteralBytes > 0 then
-				reader:skip(math.min(unusedLiteralBytes, encodedEnd - reader.position))
-			end
-		elseif control >= 129 then
-			local repeatCount = math.min(257 - control, expectedLength - written)
-			local value = reader:readU8()
-			for _ = 1, repeatCount do
-				buffer.writeu8(output, outputOffset + written, value)
-				written += 1
-			end
+-- Decodes one channel to 8-bit samples. `position` points past the 2-byte
+-- compression code.
+local function decodeChannel(data: buffer, position: number, compression: number, w: number, h: number, depth: number)
+	local step = depth // 8
+	local rowBytes = w * step
+	local size = rowBytes * h
+	local raw = buffer.create(size)
+	if compression == 0 then
+		buffer.copy(raw, 0, data, position, size)
+	elseif compression == 1 then
+		local cursor = position + h * 2
+		for row = 0, h - 1 do
+			local length = readu8(data, position + row * 2) * 256 + readu8(data, position + row * 2 + 1)
+			unpackRow(data, cursor, cursor + length, raw, row * rowBytes, rowBytes)
+			cursor += length
 		end
-	end
-
-	reader.position = encodedEnd
-end
-
-local function decodeRleChannel(reader, width, height)
-	local rowLengths = table.create(height)
-	for row = 1, height do
-		rowLengths[row] = reader:readU16()
-	end
-
-	local pixels = buffer.create(width * height)
-	for row = 1, height do
-		decodeRleRow(reader, rowLengths[row], pixels, (row - 1) * width, width)
-	end
-
-	return pixels
-end
-
-local function decodeChannel(reader, compression, width, height)
-	local pixelCount = width * height
-	if compression == RAW_COMPRESSION then
-		return decodeRawChannel(reader, pixelCount)
-	end
-
-	if compression == RLE_COMPRESSION then
-		return decodeRleChannel(reader, width, height)
-	end
-
-	return nil
-end
-
-local function combineChannels(layer)
-	local red = layer.channels[0]
-	local green = layer.channels[1]
-	local blue = layer.channels[2]
-	local alpha = layer.channels[-1]
-
-	if not red and not green and not blue then
-		return nil
-	end
-
-	local pixelCount = layer.width * layer.height
-	local pixels = buffer.create(pixelCount * 4)
-
-	for index = 0, pixelCount - 1 do
-		local pixelOffset = index * 4
-		buffer.writeu8(pixels, pixelOffset, if red then buffer.readu8(red, index) else 0)
-		buffer.writeu8(pixels, pixelOffset + 1, if green then buffer.readu8(green, index) else 0)
-		buffer.writeu8(pixels, pixelOffset + 2, if blue then buffer.readu8(blue, index) else 0)
-		buffer.writeu8(pixels, pixelOffset + 3, if alpha then buffer.readu8(alpha, index) else 255)
-	end
-
-	return pixels
-end
-
-local function compositeChannelId(channelIndex)
-	if channelIndex == 1 then
-		return 0
-	elseif channelIndex == 2 then
-		return 1
-	elseif channelIndex == 3 then
-		return 2
-	elseif channelIndex == 4 then
-		return -1
-	end
-
-	return nil
-end
-
-local function decodeCompositePixels(reader, compression, channelCount, width, height, warnings)
-	local pixelCount = width * height
-	local channels = {}
-
-	if compression == RAW_COMPRESSION then
-		for channelIndex = 1, channelCount do
-			local channelId = compositeChannelId(channelIndex)
-			if channelId then
-				channels[channelId] = decodeRawChannel(reader, pixelCount)
-			else
-				reader:skip(pixelCount)
-			end
+	elseif compression == 2 or compression == 3 then
+		local inflated, count = Deflate.decompressBuffer(data, position + 2, size)
+		if count < size then
+			error("ZIP channel data is truncated.")
 		end
-	elseif compression == RLE_COMPRESSION then
-		local rowLengths = table.create(channelCount)
-		for channelIndex = 1, channelCount do
-			local channelRows = table.create(height)
-			for row = 1, height do
-				channelRows[row] = reader:readU16()
-			end
-			rowLengths[channelIndex] = channelRows
-		end
-
-		for channelIndex = 1, channelCount do
-			local channelId = compositeChannelId(channelIndex)
-			local channelRows = rowLengths[channelIndex]
-			if channelId then
-				local pixels = buffer.create(pixelCount)
-				for row = 1, height do
-					decodeRleRow(reader, channelRows[row], pixels, (row - 1) * width, width)
-				end
-				channels[channelId] = pixels
-			else
-				for row = 1, height do
-					reader:skip(channelRows[row])
+		buffer.copy(raw, 0, inflated, 0, size)
+		if compression == 3 then
+			for row = 0, h - 1 do
+				local at = row * rowBytes
+				if step == 1 then
+					for x = 1, w - 1 do
+						writeu8(raw, at + x, bit32.band(readu8(raw, at + x) + readu8(raw, at + x - 1), 255))
+					end
+				else
+					local previous = readu8(raw, at) * 256 + readu8(raw, at + 1)
+					for x = 1, w - 1 do
+						local o = at + x * 2
+						previous = (previous + readu8(raw, o) * 256 + readu8(raw, o + 1)) % 65536
+						writeu8(raw, o, previous // 256)
+						writeu8(raw, o + 1, previous % 256)
+					end
 				end
 			end
 		end
 	else
-		table.insert(
-			warnings,
-			"The merged Photoshop preview uses unsupported ZIP compression, so layer artwork will be used instead."
-		)
-		return nil
+		error("Unknown channel compression.")
 	end
-
-	return combineChannels({
-		width = width,
-		height = height,
-		channels = channels,
-	})
+	if step == 1 then
+		return raw
+	end
+	local reduced = buffer.create(w * h)
+	for index = 0, w * h - 1 do
+		writeu8(reduced, index, readu8(raw, index * 2))
+	end
+	return reduced
 end
 
-local function readLayerRecords(reader, layerCount, warnings)
-	local layers = table.create(layerCount)
+local function combine(channels, count: number)
+	local red = channels[0]
+	if not red then
+		return nil
+	end
+	local green, blue, alpha = channels[1] or red, channels[2] or red, channels[-1]
+	local pixels = buffer.create(count * 4)
+	for index = 0, count - 1 do
+		local o = index * 4
+		writeu8(pixels, o, readu8(red, index))
+		writeu8(pixels, o + 1, readu8(green, index))
+		writeu8(pixels, o + 2, readu8(blue, index))
+		writeu8(pixels, o + 3, if alpha then readu8(alpha, index) else 255)
+	end
+	return pixels
+end
 
-	for index = 1, layerCount do
-		local top = reader:readI32()
-		local left = reader:readI32()
-		local bottom = reader:readI32()
-		local right = reader:readI32()
-		local channelCount = reader:readU16()
-		local channelInfo = table.create(channelCount)
-
-		for channelIndex = 1, channelCount do
-			channelInfo[channelIndex] = {
-				id = reader:readI16(),
-				length = reader:readU32(),
-			}
+-- Bezier path records of a vector mask, in document-relative coordinates.
+local function readVectorMask(block: string, width: number, height: number)
+	local flags = string.unpack(">I4", block, 5)
+	local paths, current = {}, nil
+	local position = 9
+	local initialFill = 0
+	while position + 25 <= #block do
+		local kind = string.unpack(">I2", block, position)
+		if kind == 0 or kind == 3 then
+			local operation = string.unpack(">i2", block, position + 4)
+			current = { closed = kind == 0, operation = operation, knots = {} }
+			table.insert(paths, current)
+		elseif kind == 8 then
+			initialFill = string.unpack(">I2", block, position + 2)
+		elseif current and (kind == 1 or kind == 2 or kind == 4 or kind == 5) then
+			local values = { string.unpack(">i4i4i4i4i4i4", block, position + 2) }
+			local knot = {}
+			for index = 1, 6, 2 do
+				knot[index] = values[index + 1] / 16777216 * width
+				knot[index + 1] = values[index] / 16777216 * height
+			end
+			table.insert(current.knots, knot)
 		end
+		position += 26
+	end
+	return {
+		inverted = bit32.band(flags, 1) ~= 0,
+		disabled = bit32.band(flags, 4) ~= 0,
+		initialFill = initialFill,
+		paths = paths,
+	}
+end
 
-		local blendSignature = reader:readString(4)
-		if blendSignature ~= "8BIM" then
+local function readTaggedBlocks(data: buffer, reader, finish: number, layer, document)
+	while reader.position + 12 <= finish do
+		local signature = reader.string(4)
+		if signature ~= "8BIM" and signature ~= "8B64" then
+			break
+		end
+		local key, length = reader.string(4), reader.u32()
+		local start = reader.position
+		if start + length > finish then
+			table.insert(
+				document.warnings,
+				string.format("Layer '%s' contains a truncated '%s' block.", layer.name, key)
+			)
+			break
+		end
+		if key == "luni" then
+			local block = buffer.readstring(data, start, length)
+			layer.name = PsdDescriptor.utf16(block, 5, (string.unpack(">I4", block)))
+		elseif key == "lsct" or key == "lsdk" then
+			layer.sectionType = reader.u32()
+			if length >= 12 then
+				reader.skip(4)
+				layer.blendMode = BLEND_MODES[reader.string(4)] or "NORMAL"
+			end
+		elseif key == "iOpa" then
+			layer.fillOpacity = reader.u8() / 255
+		elseif key == "lfx2" or key == "lmfx" then
+			-- lmfx carries stacked effects and supersedes lfx2 when present.
+			if key == "lmfx" or not layer.effects then
+				layer.effects = PsdDescriptor.read(buffer.readstring(data, start, length), 9)
+			end
+		elseif key == "TySh" then
+			local block = buffer.readstring(data, start, length)
+			local transform = { string.unpack(">dddddd", block, 3) }
+			local descriptor = PsdDescriptor.read(block, 57)
+			if descriptor then
+				layer.text = string.gsub(string.gsub(descriptor["Txt "] or "", "\r", "\n"), "\n$", "")
+				layer.textTransform = transform
+				if descriptor.EngineData then
+					local ok, style = pcall(PsdDescriptor.readTextStyle, descriptor.EngineData)
+					layer.textStyle = if ok then style else nil
+				end
+			end
+		elseif key == "SoCo" or key == "GdFl" or key == "PtFl" then
+			layer.fillKind = key
+			layer.fill = PsdDescriptor.read(buffer.readstring(data, start, length), 5)
+		elseif key == "vmsk" or key == "vsms" then
+			local ok, mask =
+				pcall(readVectorMask, buffer.readstring(data, start, length), document.width, document.height)
+			layer.vectorMask = if ok then mask else nil
+		elseif ADJUSTMENT_KEYS[key] then
+			layer.adjustment = key
+		end
+		reader.position = start + length + length % 2
+	end
+end
+
+local function readLayers(data: buffer, reader, document)
+	local count = math.abs(reader.i16())
+	local layers = {}
+	for index = 1, count do
+		local top, left, bottom, right = reader.i32(), reader.i32(), reader.i32(), reader.i32()
+		local channels = {}
+		for channel = 1, reader.u16() do
+			channels[channel] = { id = reader.i16(), length = reader.u32() }
+		end
+		if reader.string(4) ~= "8BIM" then
 			error(string.format("Layer %d has an invalid blend-mode signature.", index))
 		end
-
-		local blendMode = reader:readString(4)
-		local opacity = reader:readU8()
-		local clipping = reader:readU8()
-		local flags = reader:readU8()
-		reader:skip(1)
-
-		local extraLength = reader:readU32()
-		local extraEnd = reader.position + extraLength
-		if extraEnd - 1 > reader.length then
-			error(string.format("Layer %d has invalid extra data.", index))
-		end
-
-		local maskDataLength = reader:readU32()
-		reader:skip(maskDataLength)
-
-		local blendingRangesLength = reader:readU32()
-		reader:skip(blendingRangesLength)
-
 		local layer = {
 			index = index,
-			name = readPascalLayerName(reader),
 			top = top,
 			left = left,
-			bottom = bottom,
-			right = right,
 			width = math.max(0, right - left),
 			height = math.max(0, bottom - top),
-			channelInfo = channelInfo,
-			channels = {},
-			blendMode = blendMode,
-			opacity = opacity,
-			clipping = clipping,
-			visible = bit32.band(flags, 0x02) == 0,
+			blendMode = BLEND_MODES[reader.string(4)] or "NORMAL",
+			opacity = reader.u8(),
+			clipping = reader.u8(),
+			fillOpacity = 1,
 			sectionType = 0,
-			text = nil,
+			channelInfo = channels,
 		}
+		layer.visible = bit32.band(reader.u8(), 2) == 0
+		reader.skip(1)
+		local extraLength = reader.u32()
+		local finish = reader.position + extraLength
 
-		readAdditionalLayerInfo(reader, extraEnd, layer, warnings)
-		reader.position = extraEnd
+		local maskLength = reader.u32()
+		local maskEnd = reader.position + maskLength
+		if maskLength >= 18 then
+			local mTop, mLeft, mBottom, mRight = reader.i32(), reader.i32(), reader.i32(), reader.i32()
+			local outside, flags = reader.u8(), reader.u8()
+			layer.maskInfo = {
+				x = mLeft,
+				y = mTop,
+				w = math.max(0, mRight - mLeft),
+				h = math.max(0, mBottom - mTop),
+				outside = outside,
+				disabled = bit32.band(flags, 2) ~= 0,
+				inverted = bit32.band(flags, 4) ~= 0,
+			}
+		end
+		reader.position = maskEnd
+		reader.skip(reader.u32())
+		local nameLength = reader.u8()
+		layer.name = reader.string(nameLength)
+		reader.skip((4 - (nameLength + 1) % 4) % 4)
+		readTaggedBlocks(data, reader, finish, layer, document)
+		reader.position = finish
 		layers[index] = layer
 	end
 
+	for _, layer in layers do
+		Yield.check()
+		local channels = {}
+		for _, info in layer.channelInfo do
+			local start = reader.position
+			reader.skip(info.length)
+			local isMask = info.id == -2
+			local w = if isMask and layer.maskInfo then layer.maskInfo.w else layer.width
+			local h = if isMask and layer.maskInfo then layer.maskInfo.h else layer.height
+			if info.id >= -2 and info.id <= 2 and info.length > 2 and w > 0 and h > 0 then
+				local compression = readu8(data, start) * 256 + readu8(data, start + 1)
+				local ok, plane = pcall(decodeChannel, data, start + 2, compression, w, h, document.depth)
+				if ok then
+					channels[info.id] = plane
+				else
+					table.insert(
+						document.warnings,
+						string.format("Layer '%s' contains unreadable pixels: %s", layer.name, tostring(plane))
+					)
+				end
+			end
+		end
+		layer.pixels = combine(channels, layer.width * layer.height)
+		if layer.maskInfo and not layer.maskInfo.disabled then
+			local info = layer.maskInfo
+			local plane = channels[-2] or buffer.create(0)
+			if not channels[-2] then
+				info.w, info.h = 0, 0
+			end
+			if info.inverted then
+				info.outside = 255 - info.outside
+				for index = 0, buffer.len(plane) - 1 do
+					writeu8(plane, index, 255 - readu8(plane, index))
+				end
+			end
+			layer.mask = { x = info.x, y = info.y, w = info.w, h = info.h, data = plane, outside = info.outside }
+		end
+		layer.channelInfo, layer.maskInfo = nil, nil
+	end
 	return layers
 end
 
-local function readLayerPixels(reader, layers, warnings)
-	for _, layer in ipairs(layers) do
-		for _, channelInfo in ipairs(layer.channelInfo) do
-			local blockStart = reader.position
-			local blockEnd = blockStart + channelInfo.length
-
-			if blockEnd - 1 > reader.length then
-				error(string.format("Layer '%s' contains truncated channel pixels.", layer.name))
-			end
-
-			if channelInfo.length >= 2 and layer.width > 0 and layer.height > 0 then
-				local compression = reader:readU16()
-				if channelInfo.id == 0 or channelInfo.id == 1 or channelInfo.id == 2 or channelInfo.id == -1 then
-					local ok, pixels = pcall(decodeChannel, reader, compression, layer.width, layer.height)
-					if ok and pixels then
-						layer.channels[channelInfo.id] = pixels
-					elseif compression ~= RAW_COMPRESSION and compression ~= RLE_COMPRESSION then
-						table.insert(
-							warnings,
-							string.format(
-								"Layer '%s' uses unsupported ZIP compression and was imported without raster pixels.",
-								layer.name
-							)
-						)
-					else
-						table.insert(
-							warnings,
-							string.format("Layer '%s' contains unreadable raster pixels.", layer.name)
-						)
-					end
-				end
-			end
-
-			reader.position = blockEnd
-		end
-
-		layer.pixels = combineChannels(layer)
-		layer.channels = nil
-		layer.channelInfo = nil
-	end
-end
-
-local function buildLayerTree(layers)
+-- Records are stored bottom-to-top with a group's divider below its children
+-- and its header above them.
+local function buildTree(layers)
 	local roots = {}
 	local stack = { roots }
-
-	-- PSD layer records are stored from the bottom of the Photoshop stack to
-	-- the top. Group opening records therefore appear after their children and
-	-- group divider records appear before them. Walk backward to reconstruct
-	-- the hierarchy, then insert at the front to retain bottom-to-top order.
 	for index = #layers, 1, -1 do
 		local layer = layers[index]
 		if layer.sectionType == 1 or layer.sectionType == 2 then
@@ -467,97 +392,129 @@ local function buildLayerTree(layers)
 			table.insert(stack[#stack], 1, layer)
 		end
 	end
-
 	return roots
 end
 
-function PsdParser.parse(data)
-	if type(data) ~= "string" or #data < 26 then
+local function readComposite(data: buffer, reader, document, channelCount: number)
+	local w, h, step = document.width, document.height, document.depth // 8
+	local compression = reader.u16()
+	local position = reader.position
+	local channels = {}
+	local used = math.min(channelCount, if document.colorMode == 1 then 1 else 3)
+	local rowTable, cursor = position, position + channelCount * h * 2
+	for channel = 0, used - 1 do
+		local plane
+		if compression == 0 then
+			plane = decodeChannel(data, position + channel * w * h * step, 0, w, h, document.depth)
+		elseif compression == 1 then
+			local raw = buffer.create(w * h * step)
+			for row = 0, h - 1 do
+				local at = rowTable + (channel * h + row) * 2
+				local length = readu8(data, at) * 256 + readu8(data, at + 1)
+				unpackRow(data, cursor, cursor + length, raw, row * w * step, w * step)
+				cursor += length
+			end
+			plane = raw
+			if step == 2 then
+				plane = decodeChannel(raw, 0, 0, w, h, 16)
+			end
+		else
+			return nil
+		end
+		channels[channel] = plane
+	end
+	return combine(channels, w * h)
+end
+
+function PsdParser.parse(source: string)
+	if type(source) ~= "string" or #source < 26 then
 		error("Choose a valid Photoshop PSD file.")
 	end
-
-	local reader = makeReader(data)
-	if reader:readString(4) ~= PSD_SIGNATURE then
+	local data = buffer.fromstring(source)
+	local reader = newReader(data)
+	if reader.string(4) ~= "8BPS" then
 		error("The selected file is not a Photoshop PSD.")
 	end
-
-	local version = reader:readU16()
-	if version ~= PSD_VERSION then
+	if reader.u16() ~= 1 then
 		error("PSB files are not supported yet. Save the design as a standard PSD.")
 	end
-
-	reader:skip(6)
-	local channelCount = reader:readU16()
-	local height = reader:readU32()
-	local width = reader:readU32()
-	local depth = reader:readU16()
-	local colorMode = reader:readU16()
-
-	if depth ~= 8 then
-		error(string.format("This PSD uses %d-bit channels. Save an 8-bit RGB copy before importing.", depth))
+	reader.skip(6)
+	local channelCount = reader.u16()
+	local height, width = reader.u32(), reader.u32()
+	local depth, colorMode = reader.u16(), reader.u16()
+	if depth ~= 8 and depth ~= 16 then
+		error(string.format("This PSD uses %d-bit channels. Save an 8-bit or 16-bit copy before importing.", depth))
 	end
-
-	if colorMode ~= RGB_COLOR_MODE then
-		error("Only RGB Photoshop documents are supported. Convert the PSD to RGB Color before importing.")
+	if colorMode ~= 3 and colorMode ~= 1 then
+		error("Only RGB and grayscale documents are supported. Use Image > Mode > RGB Color before importing.")
 	end
-
-	local colorModeDataLength = reader:readU32()
-	reader:skip(colorModeDataLength)
-
-	local imageResourcesLength = reader:readU32()
-	reader:skip(imageResourcesLength)
-
-	local warnings = {}
-	local layers = {}
-	local layerAndMaskLength = reader:readU32()
-	local layerAndMaskEnd = reader.position + layerAndMaskLength
-
-	if layerAndMaskLength > 0 then
-		local layerInfoLength = reader:readU32()
-		local layerInfoEnd = reader.position + layerInfoLength
-
-		if layerInfoLength > 0 then
-			local rawLayerCount = reader:readI16()
-			local layerCount = math.abs(rawLayerCount)
-			layers = readLayerRecords(reader, layerCount, warnings)
-			readLayerPixels(reader, layers, warnings)
-			reader.position = layerInfoEnd
-		end
-
-		reader.position = layerAndMaskEnd
-	end
-
-	if #layers == 0 then
-		error("This PSD does not contain readable Photoshop layers.")
-	end
-
-	local compositePixels
-	if reader.position + 1 <= reader.length then
-		local compositeCompression = reader:readU16()
-		compositePixels = decodeCompositePixels(reader, compositeCompression, channelCount, width, height, warnings)
-	end
-
-	local hasLayerEffects = false
-	for _, layer in ipairs(layers) do
-		if layer.hasLayerEffects then
-			hasLayerEffects = true
-			break
-		end
-	end
-
-	return {
-		version = version,
+	local document = {
 		width = width,
 		height = height,
 		depth = depth,
 		colorMode = colorMode,
-		channelCount = channelCount,
-		layers = layers,
-		tree = buildLayerTree(layers),
-		compositePixels = compositePixels,
-		hasLayerEffects = hasLayerEffects,
-		warnings = warnings,
+		globalAngle = 120,
+		warnings = {},
 	}
+	reader.skip(reader.u32())
+
+	local resourcesEnd = reader.u32()
+	resourcesEnd += reader.position
+	while reader.position + 12 <= resourcesEnd do
+		if reader.string(4) ~= "8BIM" then
+			break
+		end
+		local id = reader.u16()
+		local nameLength = reader.u8()
+		reader.skip(nameLength + (nameLength + 1) % 2)
+		local length = reader.u32()
+		local start = reader.position
+		if id == 1037 and length >= 4 then
+			document.globalAngle = reader.i32()
+		end
+		reader.position = start + length + length % 2
+	end
+	reader.position = resourcesEnd
+
+	local layers = {}
+	local sectionEnd = reader.u32()
+	sectionEnd += reader.position
+	if sectionEnd > reader.position then
+		local infoLength = reader.u32()
+		local infoEnd = reader.position + infoLength
+		if infoLength > 0 then
+			layers = readLayers(data, reader, document)
+		end
+		reader.position = infoEnd
+		if #layers == 0 and reader.position + 4 <= sectionEnd then
+			-- 16-bit documents store their layers in a tagged block instead.
+			reader.skip(reader.u32())
+			while reader.position + 12 <= sectionEnd do
+				local signature = reader.string(4)
+				if signature ~= "8BIM" and signature ~= "8B64" then
+					break
+				end
+				local key, length = reader.string(4), reader.u32()
+				local start = reader.position
+				if key == "Lr16" or key == "Layr" then
+					layers = readLayers(data, reader, document)
+					break
+				end
+				reader.position = start + math.ceil(length / 4) * 4
+			end
+		end
+	end
+	if #layers == 0 then
+		error("This PSD does not contain readable Photoshop layers.")
+	end
+	reader.position = sectionEnd
+
+	document.layers = layers
+	document.tree = buildTree(layers)
+	-- Photoshop's own flattened render; used to verify the rebuilt design.
+	local ok, composite = pcall(readComposite, data, reader, document, channelCount)
+	document.compositePixels = if ok then composite else nil
+	return document
 end
 
 return PsdParser

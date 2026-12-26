@@ -1,6 +1,6 @@
 # UI Importer Pro
 
-[![Version](https://img.shields.io/badge/version-0.3.0--beta.3-1687ff)](wally.toml)
+[![Version](https://img.shields.io/badge/version-0.5.0--beta.1-1687ff)](wally.toml)
 [![CI](https://github.com/qzhcore/UI-Importer-Pro-/actions/workflows/ci.yml/badge.svg)](https://github.com/qzhcore/UI-Importer-Pro-/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f1c40f)](LICENSE)
 
@@ -24,39 +24,35 @@ If the toolbar button is missing, see
 
 ## Import a design
 
-1. Open the plugin.
-2. Choose a root class:
-   - **ScreenGui** for normal on-screen menus.
-   - **SurfaceGui** for UI drawn on a Part.
-   - **BillboardGui** for UI that floats in the 3D world.
-3. Choose a sizing mode:
-   - **Adaptive (all screens)** fills the available screen.
-   - **Preserve aspect** keeps the design ratio and may letterbox.
-4. Click **Import Design File…** and select a compatible PSD or `.fig`.
-5. Inspect the selected generated root under `StarterGui`.
-6. Test the result with Studio's Device Emulator before scripting or shipping.
+1. Open the plugin and click **Choose Design File…**. Pick a `.psd` or `.fig`.
+2. For Figma files, tick the screens you want. Each becomes its own root.
+3. Choose the options:
+   - **Create as**: `ScreenGui`, `SurfaceGui`, or `BillboardGui`.
+   - **Screen sizing**: *Keep proportions* (default) or *Stretch to fill*.
+   - **Layers**: *Keep every layer*, or *Merge pictures* for lighter UI.
+   - **Text**: *Editable when possible*, or *Always exact pictures*.
+   - **Images**: *Preview* (temporary) or *Upload to my account* (permanent).
+4. Click **Import**. The button turns into **Cancel** while it works.
+5. Test with Studio's Device Emulator before shipping.
+
+> **Preview images are temporary.** Studio can drop them when the place is
+> reopened or published. Use **Upload to my account** for work you keep.
 
 The complete walkthrough is in the [User Guide](docs/GUIDE.md).
 
 ## What gets generated
 
-Every import creates a new, uniquely named `ScreenGui`, `SurfaceGui`, or
-`BillboardGui` under `StarterGui`, containing:
+Every imported screen becomes a uniquely named root under `StarterGui` with:
 
-- a responsive `Canvas`;
-- clean PascalCase instance names;
-- Roblox UI classes inferred from design types and layer-name hints;
-- source metadata stored as `UIImporter…` attributes;
-- the `UIImporterGenerated` tag for discovery;
-- embedded DataModel-scoped artwork tiles;
-- touch-safe constraints for interactive controls; and
-- one undoable Studio operation.
+- a `Canvas` whose contents use Scale, so the UI looks the same at any size;
+- one separate object per design layer, in the original groups;
+- native frames, corners, strokes, gradients, and text where Roblox can match
+  the design exactly;
+- a picture of the layer, with its effects drawn in, everywhere else;
+- `UIImporter…` attributes and the `UIImporterGenerated` tag; and
+- one Undo step per screen.
 
-When a PSD uses Photoshop-only effects, the importer preserves its exact
-appearance in `Canvas.RenderedDesign` and places transparent, named Roblox
-objects over it for scripting and interaction. Script the semantic controls;
-do not delete `RenderedDesign` unless you intentionally want to remove the
-preserved Photoshop appearance.
+Text drawn as a picture keeps its wording in the `UIImporterText` attribute.
 
 ## Layer naming hints
 
@@ -85,54 +81,39 @@ See [Scripting Imported UI](docs/SCRIPTING.md) for safe runtime patterns.
 
 ### PSD
 
-Supported in beta:
+- RGB and grayscale, 8 or 16 bits per channel; raw, RLE, and ZIP layer data.
+- Groups, visibility, opacity, fill opacity, clipping, and all blend modes.
+- Layer masks and vector masks.
+- Strokes, drop and inner shadows, outer and inner glows, color and gradient
+  overlays. Bevel is approximate.
+- Not supported: PSB, CMYK, 32-bit channels, adjustment layers, satin, and
+  pattern overlays. These are reported in Output.
 
-- standard `.psd` documents up to Studio's 100 MB file-picker limit;
-- RGB color mode;
-- 8 bits per channel;
-- raw or RLE-compressed layer pixels;
-- raster layers, text layers, groups, visibility, opacity, and ordering; and
-- Photoshop-effect preservation through the rendered composite.
+### Figma `.fig`
 
-Not supported yet:
+- Frames, groups, components, instances and their overrides, vectors, and text,
+  drawn from the outlines stored in the file.
+- Solid, linear, radial, angular, diamond, and image fills (PNG and JPEG).
+- Strokes, masks, blend modes, opacity, shadows, and layer blur.
+- Not supported: custom shader fills, glass, noise and texture effects, emoji in
+  text, and WebP or GIF fills. These are reported in Output.
 
-- PSB;
-- CMYK;
-- 16-bit or 32-bit channels; and
-- ZIP-compressed individual layer pixels.
+### Good to know
 
-### Native Figma `.fig`
-
-Supported in beta:
-
-- raw or ZIP-wrapped Kiwi scene graphs;
-- frames, groups, components, vectors, shapes, and text;
-- solid and linear-gradient fills, gradient strokes, independent corners,
-  drop shadows, text strokes, font metadata, and hierarchy;
-- lossless PNG image fills and Figma image scale modes;
-- component-instance population from source component trees;
-- auto-layout direction, gap, padding, wrapping, alignment, Hug contents,
-  child grow, and cross-axis stretch;
-- MIN, MAX, CENTER, STRETCH, and SCALE resize constraints; and
-- DEFLATE and Zstandard segments.
-
-When a `.fig` contains vectors, masks, JPEG/WebP fills, non-linear gradients,
-blur, or other effects Roblox cannot reproduce natively, the importer uses the
-embedded Figma preview for appearance and keeps transparent, named semantic
-layers over it for scripting. Supported independent layers remain native above
-the preview for sharper text and UI. The preview is upscaled and sharpened to
-the design dimensions, but its original detail is controlled by the exported
-file. Figma's native `.fig` format can change, so keep the original.
+- Blend modes are drawn into the layer against what is behind it. It looks right
+  where it was designed; moving it elsewhere keeps the old blend.
+- Auto-layout is imported at its designed positions. Use the `[UIListLayout]`
+  naming hint where you want a live Roblox layout.
+- Large, detailed screens can use a lot of texture memory. Output warns about
+  them; **Merge pictures** reduces it.
 
 ## Responsive behavior
 
-**Adaptive** converts document geometry to scale values and fills the device-safe
-screen area. It is useful for full-screen layouts but can stretch a fixed-ratio
-composition.
+**Keep proportions** adds a `UIAspectRatioConstraint`, so nothing is distorted.
+Screens with another shape show empty space at the edges.
 
-**Preserve aspect** adds a `UIAspectRatioConstraint` to the canvas. It prevents
-distortion and is usually the best choice for artwork-heavy menus. Empty space
-on screens with a different aspect ratio is expected.
+**Stretch to fill** fills the whole device-safe area and distorts the design on
+other screen shapes.
 
 Neither mode can invent a new portrait layout from a flat desktop PSD. Test
 phone, tablet, desktop, console, and any supported VR targets in Studio and make

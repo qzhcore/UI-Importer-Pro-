@@ -111,18 +111,22 @@ end
 
 Anchor and position the preview model for the camera used by your experience.
 
-## `RenderedDesign` and semantic overlays
+## Replace text that was drawn as a picture
 
-For PSDs with Photoshop effects:
+Text with effects or a font Roblox lacks is a picture. Its wording is stored in
+the `UIImporterText` attribute. To change it at runtime, hide the picture and put
+your own `TextLabel` in its place:
 
-- `RenderedDesign` is the exact visual layer.
-- Named `TextButton`, `ImageButton`, `TextBox`, and other imported objects are
-  aligned semantic overlays.
-- Overlays may be visually transparent by design.
-- Script the overlays and keep `RenderedDesign` visible.
+```luau
+for _, picture in canvas:GetDescendants() do
+	if picture:GetAttribute("UIImporterText") == "80.23K" then
+		picture.Visible = false
+	end
+end
+```
 
-If a control cannot be clicked, check that no unrelated `GuiObject` with
-`Active = true` is covering it and that its `Visible` property is enabled.
+If a control cannot be clicked, check that no other object with `Active = true`
+covers it.
 
 ## Recommended project structure
 

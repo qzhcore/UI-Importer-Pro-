@@ -23,12 +23,10 @@ Good layer names produce a better Roblox hierarchy.
 - Keep related layers inside named groups.
 - Add an explicit class hint when the intended Roblox class is important:
   `[TextButton] Buy`, `[Input] Search`, or `[Scroll] Inventory`.
-- Rasterize critical Photoshop effects if each visual layer must remain
-  independently editable after import.
 - Keep a backup of the original PSD or `.fig`.
 
-For PSD, use RGB color mode and 8 bits per channel. Save as a standard `.psd`,
-not a PSB.
+For PSD, use RGB color mode at 8 or 16 bits per channel and save as `.psd`, not
+PSB.
 
 ## 3. Choose the root class
 
@@ -58,26 +56,33 @@ All three root classes are created under `StarterGui`.
 
 ## 4. Choose screen sizing
 
-### Adaptive (all screens)
+### Keep proportions (default)
 
-The canvas fills the device-safe screen area and uses scale-based geometry.
-Choose it for layouts designed to stretch or occupy the whole screen.
+The canvas keeps the design's aspect ratio. Screens with another shape show empty
+space at the edges.
 
-### Preserve aspect
+### Stretch to fill
 
-The canvas keeps the source design's aspect ratio. Choose it for artwork-heavy
-menus where stretching would look wrong. Letterboxing on a different display
-shape is expected.
+The canvas fills the device-safe area. The design is distorted on screens with
+another shape.
 
 Responsive does not mean the importer can invent a separate mobile composition.
 A wide desktop PSD may still need a redesigned portrait layout.
 
 ## 5. Import
 
-1. Click **Import Design File…**.
-2. Choose a supported `.psd` or native `.fig`.
-3. Wait for the status message to turn green.
-4. Roblox Studio selects the newly generated root in `StarterGui`.
+1. Click **Choose Design File…** and pick a `.psd` or `.fig`.
+2. Tick the screens to import. Only those are processed.
+3. Choose the layer, text, and image options:
+   - **Merge pictures** combines neighboring pictures. Use it for phones or very
+     detailed screens.
+   - **Always exact pictures** draws all text as pictures.
+   - **Upload to my account** stores the artwork as Roblox image assets.
+     **Preview** uploads nothing, but the artwork can disappear when the place
+     is reopened or published.
+4. Click **Import**. Large Figma screens can take a minute or more.
+
+When several ScreenGuis are imported together, only the first is `Enabled`.
 
 An import creates a new root; it does not merge with an older import. If you
 import the same file again, compare the new version first, then delete the old
@@ -94,7 +99,7 @@ A typical import looks like this:
 StarterGui
 └── MyDesign
     └── Canvas
-        ├── RenderedDesign
+        ├── Background
         ├── Header
         ├── CloseButton
         └── Content
@@ -102,22 +107,18 @@ StarterGui
             └── ItemName
 ```
 
-`RenderedDesign` appears when Photoshop effects are preserved through the
-document composite. It supplies the exact visual appearance. The named objects
-aligned over it are the semantic Roblox controls used for scripts.
-
-Every generated object has the `UIImporterGenerated` tag. Important attributes
+Every generated layer has a `UIImporterGenerated` attribute, and the root also has
+the tag of the same name. Other attributes
 include:
 
 - `UIImporterOriginalName`
 - `UIImporterRole`
 - `UIImporterSource`
-- `UIImporterLayerIndex`
 - `UIImporterBlendMode`
-- `UIImporterVisualSource`
+- `UIImporterText` and `UIImporterOriginalFont` for text drawn as a picture
 
 The generated root also records source canvas width, height, responsive mode,
-and visual mode.
+and image storage.
 
 ## 7. Complete objects that need runtime content
 
@@ -167,5 +168,4 @@ separate scripts.
 4. Re-test all target devices.
 5. Delete the old root only after verification.
 
-Do not expect manual edits inside `RenderedDesign` or generated artwork tiles to
-round-trip back into Photoshop or Figma.
+Manual edits in Studio are not written back to Photoshop or Figma.
